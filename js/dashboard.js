@@ -299,7 +299,11 @@
       btn.addEventListener('click', () => {
         const name = btn.getAttribute('data-hub');
         U.playSound('click');
-        U.showToast(name, 'Coming next', 'info');
+        if (name === 'Business') {
+          app.navigate('business');
+        } else {
+          U.showToast(name, 'Coming next', 'info');
+        }
       });
     });
   }

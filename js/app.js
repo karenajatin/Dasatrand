@@ -13,11 +13,12 @@
     dashboard: { title: 'Dashboard', subtitle: 'Cash & Level' },
     tasks: { title: 'Task Center', subtitle: '4 mini-games' },
     upgrades: { title: 'Upgrades', subtitle: '2× per level' },
+    business: { title: 'Business', subtitle: 'Cloth Factory' },
     stats: { title: 'Statistics', subtitle: 'Stats & ledger' },
     settings: { title: 'Settings', subtitle: 'Save & options' }
   };
 
-  const VIEW_ORDER = ['dashboard', 'tasks', 'upgrades', 'stats', 'settings'];
+  const VIEW_ORDER = ['dashboard', 'tasks', 'upgrades', 'business', 'stats', 'settings'];
 
   const app = {
     state: null,
@@ -282,6 +283,7 @@
       if (this.activeView === 'dashboard') global.DTDashboard.render(this);
       else if (this.activeView === 'tasks') global.DTTasks.render(this);
       else if (this.activeView === 'upgrades') global.DTUpgrades.render(this);
+      else if (this.activeView === 'business') global.DTFactory.render(this);
       else if (this.activeView === 'stats') global.DTStats.render(this);
       else if (this.activeView === 'settings') global.DTSettings.render(this);
     },
@@ -442,6 +444,23 @@
 
     startLoops() {
       if (this.saveInterval) clearInterval(this.saveInterval);
+      if (this.factoryInterval) clearInterval(this.factoryInterval);
+
+      this.factoryInterval = setInterval(() => {
+        if (!global.DTFactory) return;
+        const changed = global.DTFactory.tick(this, 1);
+        const hasTraining = this.state.factory && Array.isArray(this.state.factory.tailors) && this.state.factory.tailors.some((t) => t.training);
+        if (changed) {
+          this.checkMilestones(false);
+          this.updateHud();
+          if (this.activeView === 'business' || this.activeView === 'dashboard') {
+            this.renderActiveView();
+          }
+        } else if (hasTraining && this.activeView === 'business') {
+          this.renderActiveView();
+        }
+      }, 1000);
+
       this.saveInterval = setInterval(() => {
         S.recordHistorySnapshot(this.state, false);
         S.saveState(this.state);

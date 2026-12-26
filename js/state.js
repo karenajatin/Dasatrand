@@ -36,6 +36,7 @@
 
       unlockedMilestones: [],
       lastUndo: null,
+      factory: null,
       history: [{ t: now, cash: 0, lifetime: 0, taskIncome: 0 }],
       ledger: [],
 
@@ -150,6 +151,10 @@
           detail: String(e.detail || '').slice(0, 120),
           amount: C.roundMoney(Number(e.amount) || 0)
         }));
+    }
+
+    if (raw.factory && typeof raw.factory === 'object') {
+      s.factory = raw.factory;
     }
 
     if (raw.settings && typeof raw.settings === 'object') {

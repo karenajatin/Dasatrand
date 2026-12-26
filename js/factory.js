@@ -1,0 +1,681 @@
+/* ==========================================================================
+   DASATREND — Cloth Making Factory Module
+   Space (22 tiers), Infrastructure, Modular Machines (1.15^n),
+   Tailors (Speed & Quality training), Raw Materials (4 tiers),
+   and Time-Based Production Loop with Arcade Economy (~1.2–1.3 ratio).
+   ========================================================================== */
+
+(function (global) {
+  'use strict';
+
+  const C = global.DTConfig;
+  const S = global.DTState;
+  const U = global.DTUtils;
+
+  // 22 scalable factory space tiers (exponential buy/rent scaling)
+  const SPACE_NAMES = [
+    'Tiny Corner', 'Home Room', 'Small Garage', 'Backyard Shed', 'Lane Workshop',
+    'Mini Unit', 'Corner Shopfloor', 'Local Mill', 'Annex Hall', 'Town Factory',
+    'Industrial Bay', 'Block Plant', 'Textile Wing', 'East Compound', 'Metro Mill',
+    'Twin Hangar', 'Zone Factory', 'Regional Hub', 'Central Complex', 'National Plant',
+    'Mega Facility', 'Global Textile Empire'
+  ];
+
+  const SPACE_TIERS = SPACE_NAMES.map((name, i) => {
+    const tier = i + 1;
+    const buyCost = Math.round(100 * Math.pow(1.48, i));
+    const rentPerDay = Math.max(8, Math.round(buyCost * 0.12));
+    const maxMachines = Math.min(90, 1 + i * 2 + Math.floor(i * i * 0.12));
+    const maxTailors = Math.min(95, 1 + i * 2 + Math.floor(i * i * 0.14));
+    return { tier, name, buyCost, rentPerDay, maxMachines, maxTailors };
+  });
+
+  const INFRA_ITEMS = {
+    electricity: { id: 'electricity', name: 'Electricity Line', cost: 60, icon: 'zap' },
+    wiring: { id: 'wiring', name: 'Basic Wiring', cost: 40, icon: 'cpu' }
+  };
+
+  // Modular machinery (Next Cost = Base * 1.15^Owned)
+  const MACHINES = {
+    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.15, speedPerMin: 2, icon: 'edit' },
+    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 260, growth: 1.15, speedPerMin: 7, icon: 'settings' },
+    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 900, growth: 1.15, speedPerMin: 22, icon: 'layers' }
+  };
+  const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
+
+  // 4 raw material tiers (Arcade ratio: sell value comfortably outpaces sink ~1.2–1.3x)
+  const MATERIALS = {
+    cotton: { id: 'cotton', name: 'Basic Cotton', buyCost: 4, sellValue: 7, qualityLabel: 'Standard', accent: '#94a3b8' },
+    combed: { id: 'combed', name: 'Combed Cotton', buyCost: 9, sellValue: 16, qualityLabel: 'Fine', accent: '#38bdf8' },
+    silk: { id: 'silk', name: 'Silk Blend', buyCost: 20, sellValue: 36, qualityLabel: 'Premium', accent: '#a78bfa' },
+    royal: { id: 'royal', name: 'Royal Fabric', buyCost: 45, sellValue: 82, qualityLabel: 'Luxury', accent: '#fbbf24' }
+  };
+  const MATERIAL_ORDER = ['cotton', 'combed', 'silk', 'royal'];
+
+  const TAILOR_NAMES = [
+    'Aarav', 'Priya', 'Rohan', 'Meera', 'Kabir', 'Neha', 'Vikram', 'Ananya',
+    'Dev', 'Riya', 'Karan', 'Isha', 'Arjun', 'Kavya', 'Siddharth', 'Tara'
+  ];
+  const TAILOR_BASE_COST = 120;
+  const TAILOR_COST_GROWTH = 1.18;
+  const TAILOR_WAGE_PER_DAY = 8;
+  const MAX_SKILL_LEVEL = 10;
+
+  let activeTab = 'overview'; // 'overview' | 'space' | 'machines' | 'tailors' | 'materials'
+
+  function createDefaultFactoryState() {
+    return {
+      spaceTier: 0,           // 0 = none, 1..22
+      spaceMode: null,        // 'rent' | 'buy' | null
+      electricity: false,
+      wiring: false,
+      machines: { stitcher: 0, auto_sew: 0, loom: 0 },
+      tailors: [],            // [{ id, name, speedLv, qualityLv, training: { skill, endsAt } | null }]
+      materials: { cotton: 0, combed: 0, silk: 0, royal: 0 },
+      activeMaterial: 'cotton',
+      clothStock: 0,
+      clothValue: 0,
+      autoSell: true,
+      progress: 0,            // fractional cloth generated toward next unit
+      totalProduced: 0,
+      totalSold: 0,
+      totalRevenue: 0,
+      totalExpenses: 0,
+      lastBilledDay: 1
+    };
+  }
+
+  function ensureFactory(state) {
+    if (!state.factory || typeof state.factory !== 'object') {
+      state.factory = createDefaultFactoryState();
+    }
+    const f = state.factory;
+    if (!f.machines) f.machines = { stitcher: 0, auto_sew: 0, loom: 0 };
+    if (!Array.isArray(f.tailors)) f.tailors = [];
+    if (!f.materials) f.materials = { cotton: 0, combed: 0, silk: 0, royal: 0 };
+    if (!MATERIALS[f.activeMaterial]) f.activeMaterial = 'cotton';
+    return f;
+  }
+
+  function getSpaceDef(f) {
+    if (!f || f.spaceTier < 1) return null;
+    return SPACE_TIERS[Math.min(SPACE_TIERS.length - 1, f.spaceTier - 1)];
+  }
+
+  function getTotalMachines(f) {
+    return MACHINE_ORDER.reduce((sum, id) => sum + (f.machines[id] || 0), 0);
+  }
+
+  function getMachineCost(id, owned) {
+    const def = MACHINES[id];
+    return Math.round(def.baseCost * Math.pow(def.growth, Math.max(0, owned || 0)));
+  }
+
+  function getTailorHireCost(count) {
+    return Math.round(TAILOR_BASE_COST * Math.pow(TAILOR_COST_GROWTH, Math.max(0, count || 0)));
+  }
+
+  function getSkillTrainCost(currentLv) {
+    return Math.round(60 * Math.pow(1.42, Math.max(0, (currentLv || 1) - 1)));
+  }
+
+  function getSkillTrainSec(currentLv) {
+    return 6 + Math.max(0, (currentLv || 1) - 1) * 4;
+  }
+
+  function getRates(f) {
+    const space = getSpaceDef(f);
+    const totalMachines = getTotalMachines(f);
+    const activeTailors = f.tailors.filter((t) => !t.training);
+    const mat = MATERIALS[f.activeMaterial] || MATERIALS.cotton;
+    const matStock = f.materials[mat.id] || 0;
+
+    const checks = {
+      space: Boolean(space),
+      electricity: Boolean(f.electricity),
+      wiring: Boolean(f.wiring),
+      machines: totalMachines > 0,
+      tailors: activeTailors.length > 0,
+      materials: matStock > 0
+    };
+    const isRunning = Object.values(checks).every(Boolean);
+
+    const baseMachineRate = MACHINE_ORDER.reduce((s, id) => s + (f.machines[id] || 0) * MACHINES[id].speedPerMin, 0);
+    const avgSpeedMult = activeTailors.length > 0
+      ? activeTailors.reduce((s, t) => s + (1 + (t.speedLv - 1) * 0.12), 0) / activeTailors.length
+      : 1;
+    const avgQualityMult = f.tailors.length > 0
+      ? f.tailors.reduce((s, t) => s + (1 + (t.qualityLv - 1) * 0.10), 0) / f.tailors.length
+      : 1;
+
+    // Tailor coverage scales output fairly (need tailors to run machines at full speed)
+    const staffCoverage = totalMachines > 0 ? Math.min(1.5, activeTailors.length / Math.max(1, totalMachines * 0.6)) : 0;
+    const unitsPerMin = isRunning ? baseMachineRate * avgSpeedMult * Math.max(0.4, staffCoverage) : 0;
+    const unitSellPrice = Math.max(1, Math.round(mat.sellValue * avgQualityMult));
+    const incomePerMin = Math.round(unitsPerMin * unitSellPrice);
+
+    return {
+      space,
+      totalMachines,
+      activeTailors: activeTailors.length,
+      mat,
+      matStock,
+      checks,
+      isRunning,
+      unitsPerMin,
+      unitSellPrice,
+      incomePerMin,
+      avgSpeedMult,
+      avgQualityMult
+    };
+  }
+
+  // Called once per second from app loop
+  function tick(app, dtSec) {
+    const state = app.state;
+    const f = ensureFactory(state);
+    const now = Date.now();
+    let changed = false;
+
+    // 1. Finish completed tailor trainings
+    f.tailors.forEach((t) => {
+      if (t.training && now >= t.training.endsAt) {
+        if (t.training.skill === 'speed') t.speedLv = Math.min(MAX_SKILL_LEVEL, t.speedLv + 1);
+        else t.qualityLv = Math.min(MAX_SKILL_LEVEL, t.qualityLv + 1);
+        const label = t.training.skill === 'speed' ? 'Sewing Speed' : 'Quality';
+        t.training = null;
+        changed = true;
+        U.showToast('Training Done', `${t.name} · ${label} up!`, 'success');
+      }
+    });
+
+    // 2. Daily Rent & Tailor Wages (synced to 10 min = 1 game day clock)
+    if (state.account) {
+      const clock = C.getGameClock(state.account.createdAt);
+      const lastDay = f.lastBilledDay || clock.day;
+      if (clock.day > lastDay) {
+        const daysDue = Math.min(20, clock.day - lastDay);
+        const space = getSpaceDef(f);
+        const dailyRent = (space && f.spaceMode === 'rent') ? space.rentPerDay : 0;
+        const dailyWages = f.tailors.length * TAILOR_WAGE_PER_DAY;
+        const totalDue = Math.round((dailyRent + dailyWages) * daysDue);
+        f.lastBilledDay = clock.day;
+        if (totalDue > 0) {
+          const paid = Math.min(state.cash, totalDue);
+          state.cash = Math.max(0, Math.round(state.cash - paid));
+          f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
+          if (paid > 0) {
+            S.addLedgerEntry(state, 'upgrade', 'Factory Upkeep', `${daysDue}d rent & wages`, -paid);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    // 3. Production Loop
+    const r = getRates(f);
+    if (r.isRunning && r.unitsPerMin > 0) {
+      f.progress = (Number(f.progress) || 0) + (r.unitsPerMin * Math.max(0, dtSec)) / 60;
+      let makeCount = Math.floor(f.progress);
+      if (makeCount > r.matStock) makeCount = r.matStock;
+      if (makeCount > 0) {
+        f.progress -= makeCount;
+        if (r.matStock - makeCount <= 0) f.progress = 0;
+        f.materials[r.mat.id] -= makeCount;
+        f.totalProduced = (f.totalProduced || 0) + makeCount;
+        const batchValue = makeCount * r.unitSellPrice;
+        changed = true;
+
+        if (f.autoSell) {
+          f.totalSold = (f.totalSold || 0) + makeCount;
+          f.totalRevenue = Math.round((f.totalRevenue || 0) + batchValue);
+          state.cash = Math.round(state.cash + batchValue);
+          state.lifetimeEarnings = Math.round(state.lifetimeEarnings + batchValue);
+        } else {
+          f.clothStock = (f.clothStock || 0) + makeCount;
+          f.clothValue = Math.round((f.clothValue || 0) + batchValue);
+        }
+      }
+    }
+
+    return changed;
+  }
+
+  // ---- Actions ----
+  function spend(state, factory, cost, title, detail) {
+    const clean = Math.round(cost);
+    if (state.cash < clean) {
+      U.showToast('Low Cash', `Need ${U.formatMoney(clean - state.cash)} more`, 'error');
+      U.playSound('error');
+      return false;
+    }
+    state.cash = Math.max(0, Math.round(state.cash - clean));
+    factory.totalExpenses = Math.round((factory.totalExpenses || 0) + clean);
+    S.addLedgerEntry(state, 'upgrade', title, detail, -clean);
+    S.recordHistorySnapshot(state, true);
+    U.showCashFloat(-clean);
+    return true;
+  }
+
+  function acquireSpace(app, tier, mode) {
+    const f = ensureFactory(app.state);
+    const def = SPACE_TIERS[tier - 1];
+    if (!def) return;
+    if (mode === 'rent') {
+      if (f.spaceTier >= tier && f.spaceMode === 'buy') return;
+      if (!spend(app.state, f, def.rentPerDay, `Rent: ${def.name}`, `Tier ${tier} (Day 1 rent)`)) return;
+      f.spaceTier = tier;
+      f.spaceMode = 'rent';
+      if (app.state.account) f.lastBilledDay = C.getGameClock(app.state.account.createdAt).day;
+    } else {
+      const credit = (f.spaceMode === 'buy' && f.spaceTier > 0 && f.spaceTier < tier)
+        ? Math.round(SPACE_TIERS[f.spaceTier - 1].buyCost * 0.5)
+        : 0;
+      const netCost = Math.max(1, def.buyCost - credit);
+      if (!spend(app.state, f, netCost, `Buy: ${def.name}`, `Tier ${tier} owned`)) return;
+      f.spaceTier = tier;
+      f.spaceMode = 'buy';
+    }
+    U.playSound('upgrade');
+    U.showToast('Space Updated', `${def.name} (Tier ${tier})`, 'success');
+    app.onStateChanged();
+  }
+
+  function buyInfra(app, infraId) {
+    const f = ensureFactory(app.state);
+    const def = INFRA_ITEMS[infraId];
+    if (!def || f[infraId]) return;
+    if (!spend(app.state, f, def.cost, `Setup: ${def.name}`, 'Factory infrastructure')) return;
+    f[infraId] = true;
+    U.playSound('upgrade');
+    U.showToast('Installed', def.name, 'success');
+    app.onStateChanged();
+  }
+
+  function buyMachine(app, machineId) {
+    const f = ensureFactory(app.state);
+    const space = getSpaceDef(f);
+    if (!space) {
+      U.showToast('Need Space', 'Rent or buy space first', 'warning');
+      return;
+    }
+    if (getTotalMachines(f) >= space.maxMachines) {
+      U.showToast('Space Full', `Max ${space.maxMachines} machines`, 'warning');
+      return;
+    }
+    const def = MACHINES[machineId];
+    const cost = getMachineCost(machineId, f.machines[machineId] || 0);
+    if (!spend(app.state, f, cost, `Machine: ${def.name}`, `+${def.speedPerMin} cloth/min`)) return;
+    f.machines[machineId] = (f.machines[machineId] || 0) + 1;
+    U.playSound('upgrade');
+    U.showToast('Bought', def.name, 'success');
+    app.onStateChanged();
+  }
+
+  function hireTailor(app) {
+    const f = ensureFactory(app.state);
+    const space = getSpaceDef(f);
+    if (!space) {
+      U.showToast('Need Space', 'Rent or buy space first', 'warning');
+      return;
+    }
+    if (f.tailors.length >= space.maxTailors) {
+      U.showToast('Space Full', `Max ${space.maxTailors} tailors`, 'warning');
+      return;
+    }
+    const cost = getTailorHireCost(f.tailors.length);
+    const name = TAILOR_NAMES[f.tailors.length % TAILOR_NAMES.length] + (f.tailors.length >= TAILOR_NAMES.length ? ` ${f.tailors.length + 1}` : '');
+    if (!spend(app.state, f, cost, `Hired ${name}`, `Wage $${TAILOR_WAGE_PER_DAY}/day`)) return;
+    f.tailors.push({
+      id: 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      name,
+      speedLv: 1,
+      qualityLv: 1,
+      training: null
+    });
+    U.playSound('upgrade');
+    U.showToast('Hired', name, 'success');
+    app.onStateChanged();
+  }
+
+  function trainTailor(app, tailorId, skill) {
+    const f = ensureFactory(app.state);
+    const t = f.tailors.find((x) => x.id === tailorId);
+    if (!t || t.training) return;
+    const lv = skill === 'speed' ? t.speedLv : t.qualityLv;
+    if (lv >= MAX_SKILL_LEVEL) return;
+    const cost = getSkillTrainCost(lv);
+    const sec = getSkillTrainSec(lv);
+    if (!spend(app.state, f, cost, `Train: ${t.name}`, `${skill} Lv ${lv + 1} (${sec}s)`)) return;
+    t.training = { skill, endsAt: Date.now() + sec * 1000 };
+    U.playSound('click');
+    U.showToast('Training Started', `${t.name} · ${sec}s`, 'info');
+    app.onStateChanged();
+  }
+
+  function buyMaterial(app, matId, qty) {
+    const f = ensureFactory(app.state);
+    const mat = MATERIALS[matId];
+    if (!mat) return;
+    const cost = mat.buyCost * qty;
+    if (!spend(app.state, f, cost, `Buy: ${mat.name}`, `${qty} units`)) return;
+    f.materials[matId] = (f.materials[matId] || 0) + qty;
+    f.activeMaterial = matId;
+    U.playSound('click');
+    U.showToast('Stocked', `+${qty} ${mat.name}`, 'success');
+    app.onStateChanged();
+  }
+
+  function sellClothStock(app) {
+    const f = ensureFactory(app.state);
+    if ((f.clothStock || 0) <= 0) return;
+    const count = f.clothStock;
+    const val = Math.round(f.clothValue || 0);
+    f.clothStock = 0;
+    f.clothValue = 0;
+    f.totalSold = (f.totalSold || 0) + count;
+    f.totalRevenue = Math.round((f.totalRevenue || 0) + val);
+    app.state.cash = Math.round(app.state.cash + val);
+    app.state.lifetimeEarnings = Math.round(app.state.lifetimeEarnings + val);
+    S.addLedgerEntry(app.state, 'task', 'Cloth Sold', `${count} units`, val);
+    U.playSound('success');
+    U.showCashFloat(val);
+    U.showToast('Sold', `${count} cloth · +${U.formatMoney(val)}`, 'success');
+    app.onStateChanged();
+  }
+
+  // ---- UI Rendering ----
+  function renderOverview(f, r) {
+    const gateHtml = [
+      { label: 'Space', ok: r.checks.space, tab: 'space' },
+      { label: 'Power', ok: r.checks.electricity, tab: 'space' },
+      { label: 'Wiring', ok: r.checks.wiring, tab: 'space' },
+      { label: 'Machine', ok: r.checks.machines, tab: 'machines' },
+      { label: 'Tailor', ok: r.checks.tailors, tab: 'tailors' },
+      { label: 'Material', ok: r.checks.materials, tab: 'materials' }
+    ].map((g) => `<button type="button" class="tag ${g.ok ? 'tag-green' : 'tag-amber'}" data-ftab="${g.tab}" style="cursor:pointer;">${g.ok ? '✓' : '!'} ${g.label}</button>`).join('');
+
+    const progPct = Math.round((f.progress || 0) * 100);
+    const profit = Math.round((f.totalRevenue || 0) - (f.totalExpenses || 0));
+
+    return `
+      <div class="stack-md">
+        <div class="card">
+          <div class="card-header" style="margin-bottom:12px;">
+            <div>
+              <h3 class="card-title">${U.icon('layers')} Cloth Making Factory</h3>
+            </div>
+            <span class="tag ${r.isRunning ? 'tag-green' : 'tag-amber'}">${r.isRunning ? '● Running' : 'Paused'}</span>
+          </div>
+
+          <div class="product-stats-row" style="margin-bottom:12px;">
+            <div><div class="pstat-label">Output</div><div class="pstat-val tabular text-green">${r.unitsPerMin.toFixed(1)}/m</div></div>
+            <div><div class="pstat-label">Sell / Unit</div><div class="pstat-val tabular">${U.formatMoney(r.unitSellPrice)}</div></div>
+            <div><div class="pstat-label">Est. Income</div><div class="pstat-val tabular text-blue">${U.formatMoney(r.incomePerMin)}/m</div></div>
+          </div>
+
+          <div class="progress-bar" style="margin-bottom:12px;"><div class="progress-fill" style="width:${r.isRunning ? progPct : 0}%"></div></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${gateHtml}</div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border-subtle);">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="fac-autosell" ${f.autoSell ? 'checked' : ''} /> Auto-Sell
+            </label>
+            <button type="button" class="btn btn-sm btn-primary" id="fac-sell-btn" ${f.clothStock > 0 ? '' : 'disabled'}>
+              Sell ${f.clothStock || 0} (${U.formatMoney(f.clothValue || 0)})
+            </button>
+          </div>
+        </div>
+
+        <div class="grid-kpi-3">
+          <div class="kpi-card" style="--kpi-accent:var(--green-400)">
+            <div class="kpi-label">Produced</div>
+            <div class="kpi-value tabular">${f.totalProduced || 0}</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent:var(--blue-400)">
+            <div class="kpi-label">Revenue</div>
+            <div class="kpi-value tabular">${U.formatMoney(f.totalRevenue || 0)}</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent:${profit >= 0 ? 'var(--green-400)' : 'var(--red-400)'}">
+            <div class="kpi-label">Net Profit</div>
+            <div class="kpi-value tabular ${profit > 0 ? 'text-green' : profit < 0 ? 'text-red' : ''}">${U.formatMoney(profit, profit !== 0)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSpace(state, f) {
+    const infraHtml = Object.values(INFRA_ITEMS).map((item) => {
+      const done = Boolean(f[item.id]);
+      const can = state.cash >= item.cost;
+      return `
+        <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="color:${done ? 'var(--green-400)' : 'var(--amber-400)'};">${U.icon(item.icon)}</span>
+            <div>
+              <strong style="font-size:14px;">${item.name}</strong>
+              <div class="text-muted" style="font-size:12px;">${done ? 'Installed' : `One-time · ${U.formatMoney(item.cost)}`}</div>
+            </div>
+          </div>
+          ${done ? `<span class="tag tag-green">ON</span>` : `<button type="button" class="btn btn-sm btn-primary" data-buy-infra="${item.id}" ${can ? '' : 'disabled'}>Install ${U.formatMoney(item.cost)}</button>`}
+        </div>
+      `;
+    }).join('');
+
+    const tiersHtml = SPACE_TIERS.map((t) => {
+      const isCurrent = f.spaceTier === t.tier;
+      const isOwned = f.spaceTier >= t.tier && f.spaceMode === 'buy';
+      const credit = (f.spaceMode === 'buy' && f.spaceTier > 0 && f.spaceTier < t.tier) ? Math.round(SPACE_TIERS[f.spaceTier - 1].buyCost * 0.5) : 0;
+      const buyPrice = Math.max(1, t.buyCost - credit);
+      return `
+        <div class="card" style="padding:13px;border-color:${isCurrent ? 'rgba(52,211,153,0.45)' : 'var(--border-subtle)'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+            <strong>T${t.tier} · ${t.name}</strong>
+            ${isCurrent ? `<span class="tag tag-green">${f.spaceMode === 'buy' ? 'Owned' : 'Rented'}</span>` : `<span class="tag tag-muted">${t.maxMachines}M / ${t.maxTailors}T</span>`}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-secondary" data-space="${t.tier}:rent" ${isOwned || (isCurrent && f.spaceMode === 'rent') || state.cash < t.rentPerDay ? 'disabled' : ''}>
+              Rent ${U.formatMoney(t.rentPerDay)}/d
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" data-space="${t.tier}:buy" ${isOwned || state.cash < buyPrice ? 'disabled' : ''}>
+              ${isOwned ? 'Owned' : `Buy ${U.formatMoney(buyPrice)}`}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="stack-md">
+        <div class="grid-2">${infraHtml}</div>
+        <div class="grid-2">${tiersHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderMachines(state, f, r) {
+    const maxM = r.space ? r.space.maxMachines : 0;
+    const cards = MACHINE_ORDER.map((id) => {
+      const m = MACHINES[id];
+      const owned = f.machines[id] || 0;
+      const cost = getMachineCost(id, owned);
+      const can = r.space && r.totalMachines < maxM && state.cash >= cost;
+      return `
+        <div class="card stack-md" style="padding:15px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="upgrade-icon" style="width:38px;height:38px;color:var(--blue-400);">${U.icon(m.icon)}</span>
+              <div>
+                <strong>${m.name}</strong>
+                <div class="text-muted" style="font-size:12px;">+${m.speedPerMin} cloth/min</div>
+              </div>
+            </div>
+            <span class="tag tag-blue tabular">Owned: ${owned}</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-block" data-buy-machine="${id}" ${can ? '' : 'disabled'}>
+            ${!r.space ? 'Rent/Buy Space First' : r.totalMachines >= maxM ? `Space Full (${maxM})` : `Buy · ${U.formatMoney(cost)}`}
+          </button>
+        </div>
+      `;
+    }).join('');
+    return `
+      <div class="stack-md">
+        <div class="tag tag-muted tabular" style="align-self:flex-start;">Machines: ${r.totalMachines} / ${maxM}</div>
+        <div class="grid-3">${cards}</div>
+      </div>
+    `;
+  }
+
+  function renderTailors(state, f, r) {
+    const maxT = r.space ? r.space.maxTailors : 0;
+    const hireCost = getTailorHireCost(f.tailors.length);
+    const canHire = r.space && f.tailors.length < maxT && state.cash >= hireCost;
+    const now = Date.now();
+
+    const listHtml = f.tailors.length === 0
+      ? `<div class="card empty-state">No tailors hired yet.</div>`
+      : f.tailors.map((t) => {
+          const spCost = getSkillTrainCost(t.speedLv);
+          const qCost = getSkillTrainCost(t.qualityLv);
+          const busy = Boolean(t.training);
+          const leftSec = busy ? Math.max(1, Math.ceil((t.training.endsAt - now) / 1000)) : 0;
+          return `
+            <div class="card stack-md" style="padding:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>${U.escapeHtml(t.name)}</strong>
+                ${busy ? `<span class="tag tag-amber tabular">Training ${leftSec}s</span>` : `<span class="tag tag-green">Active</span>`}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:speed" ${busy || t.speedLv >= MAX_SKILL_LEVEL || state.cash < spCost ? 'disabled' : ''} style="flex:1;">
+                  Speed Lv ${t.speedLv} → ${t.speedLv < MAX_SKILL_LEVEL ? U.formatMoney(spCost) : 'MAX'}
+                </button>
+                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:quality" ${busy || t.qualityLv >= MAX_SKILL_LEVEL || state.cash < qCost ? 'disabled' : ''} style="flex:1;">
+                  Quality Lv ${t.qualityLv} → ${t.qualityLv < MAX_SKILL_LEVEL ? U.formatMoney(qCost) : 'MAX'}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+    return `
+      <div class="stack-md">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Wage ${U.formatMoney(TAILOR_WAGE_PER_DAY)}/d</span>
+          <button type="button" class="btn btn-primary" id="fac-hire-btn" ${canHire ? '' : 'disabled'}>
+            Hire Tailor · ${U.formatMoney(hireCost)}
+          </button>
+        </div>
+        <div class="grid-2">${listHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderMaterials(state, f) {
+    const cards = MATERIAL_ORDER.map((id) => {
+      const m = MATERIALS[id];
+      const stock = f.materials[id] || 0;
+      const isActive = f.activeMaterial === id;
+      return `
+        <div class="card stack-md" style="padding:15px;border-color:${isActive ? m.accent : 'var(--border-subtle)'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <strong>${m.name}</strong>
+              <div class="text-muted" style="font-size:12px;">${m.qualityLabel} · Buy ${U.formatMoney(m.buyCost)} → Sell ${U.formatMoney(m.sellValue)}</div>
+            </div>
+            <span class="tag ${stock > 0 ? 'tag-green' : 'tag-red'} tabular">${stock}</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${[10, 50, 100].map((q) => `
+              <button type="button" class="btn btn-sm btn-primary" data-buy-mat="${id}:${q}" ${state.cash >= m.buyCost * q ? '' : 'disabled'}>
+                +${q} (${U.formatMoney(m.buyCost * q)})
+              </button>
+            `).join('')}
+            <button type="button" class="btn btn-sm ${isActive ? 'btn-secondary' : 'btn-ghost'}" data-use-mat="${id}" style="margin-left:auto;">
+              ${isActive ? 'Active' : 'Use'}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    return `<div class="grid-2">${cards}</div>`;
+  }
+
+  function render(app) {
+    const container = document.getElementById('view-business');
+    if (!container) return;
+    const f = ensureFactory(app.state);
+    const r = getRates(f);
+
+    const tabs = [
+      { id: 'overview', label: 'Overview' },
+      { id: 'space', label: 'Space' },
+      { id: 'machines', label: 'Machines' },
+      { id: 'tailors', label: 'Tailors' },
+      { id: 'materials', label: 'Materials' }
+    ].map((t) => `<button type="button" class="tab-btn ${activeTab === t.id ? 'active' : ''}" data-ftab="${t.id}">${t.label}</button>`).join('');
+
+    let body = '';
+    if (activeTab === 'overview') body = renderOverview(f, r);
+    else if (activeTab === 'space') body = renderSpace(app.state, f);
+    else if (activeTab === 'machines') body = renderMachines(app.state, f, r);
+    else if (activeTab === 'tailors') body = renderTailors(app.state, f, r);
+    else if (activeTab === 'materials') body = renderMaterials(app.state, f);
+
+    container.innerHTML = `
+      <div class="stack-md">
+        <div class="tabs">${tabs}</div>
+        ${body}
+      </div>
+    `;
+
+    container.querySelectorAll('[data-ftab]').forEach((b) => {
+      b.addEventListener('click', () => { activeTab = b.getAttribute('data-ftab'); render(app); });
+    });
+    const autoSell = document.getElementById('fac-autosell');
+    if (autoSell) autoSell.addEventListener('change', (e) => { f.autoSell = e.target.checked; S.saveState(app.state); });
+    const sellBtn = document.getElementById('fac-sell-btn');
+    if (sellBtn) sellBtn.addEventListener('click', () => sellClothStock(app));
+    container.querySelectorAll('[data-buy-infra]').forEach((b) => b.addEventListener('click', () => buyInfra(app, b.getAttribute('data-buy-infra'))));
+    container.querySelectorAll('[data-space]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [tier, mode] = b.getAttribute('data-space').split(':');
+        acquireSpace(app, Number(tier), mode);
+      });
+    });
+    container.querySelectorAll('[data-buy-machine]').forEach((b) => b.addEventListener('click', () => buyMachine(app, b.getAttribute('data-buy-machine'))));
+    const hireBtn = document.getElementById('fac-hire-btn');
+    if (hireBtn) hireBtn.addEventListener('click', () => hireTailor(app));
+    container.querySelectorAll('[data-train]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [tid, skill] = b.getAttribute('data-train').split(':');
+        trainTailor(app, tid, skill);
+      });
+    });
+    container.querySelectorAll('[data-buy-mat]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [mid, q] = b.getAttribute('data-buy-mat').split(':');
+        buyMaterial(app, mid, Number(q));
+      });
+    });
+    container.querySelectorAll('[data-use-mat]').forEach((b) => {
+      b.addEventListener('click', () => {
+        f.activeMaterial = b.getAttribute('data-use-mat');
+        S.saveState(app.state);
+        render(app);
+      });
+    });
+  }
+
+  global.DTFactory = {
+    SPACE_TIERS,
+    MACHINES,
+    MATERIALS,
+    createDefaultFactoryState,
+    ensureFactory,
+    getMachineCost,
+    getTailorHireCost,
+    tick,
+    render
+  };
+})(window);
