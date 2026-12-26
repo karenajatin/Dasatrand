@@ -33,6 +33,7 @@
 
       this.bindNavigation();
       this.bindGlobalKeys();
+      this.bindHistoryBack();
       this.checkMilestones(true);
 
       this.updateHud();
@@ -211,11 +212,57 @@
       });
     },
 
-    navigate(viewId) {
+    bindHistoryBack() {
+      if (!window.history || !window.history.pushState) return;
+      try {
+        window.history.replaceState({ view: 'dashboard', taskOpen: false }, '', '#dashboard');
+      } catch (_) {}
+
+      window.addEventListener('popstate', (e) => {
+        const st = e.state;
+        // Close open modal first if present
+        const modalRoot = document.getElementById('modal-root');
+        if (modalRoot && modalRoot.children.length > 0) {
+          modalRoot.innerHTML = '';
+        }
+        // Close mobile drawer if open
+        const sidebar = document.getElementById('sidebar');
+        const backdrop = document.getElementById('sidebar-backdrop');
+        if (sidebar && sidebar.classList.contains('open')) {
+          sidebar.classList.remove('open');
+          if (backdrop) backdrop.classList.remove('open');
+        }
+
+        if (st && VIEW_META[st.view]) {
+          if (st.view === 'tasks') {
+            global.DTTasks.setMobileTaskOpen(Boolean(st.taskOpen));
+          } else {
+            global.DTTasks.closeMobileTask();
+          }
+          this.navigate(st.view, { skipHistory: true });
+        } else {
+          // Fallback: always land safely back on Dashboard instead of exiting
+          global.DTTasks.closeMobileTask();
+          this.navigate('dashboard', { skipHistory: true });
+        }
+      });
+    },
+
+    navigate(viewId, opts) {
       if (!VIEW_META[viewId]) return;
+      const skipHistory = opts && opts.skipHistory;
       if (viewId !== this.activeView) global.DTTasks.clearTimers();
-      if (viewId === 'tasks') global.DTTasks.closeMobileTask();
+      if (viewId === 'tasks' && !skipHistory) global.DTTasks.closeMobileTask();
       this.activeView = viewId;
+
+      if (!skipHistory && window.history && window.history.pushState) {
+        const cur = window.history.state;
+        if (!cur || cur.view !== viewId || cur.taskOpen) {
+          try {
+            window.history.pushState({ view: viewId, taskOpen: false }, '', `#${viewId}`);
+          } catch (_) {}
+        }
+      }
 
       document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
         btn.classList.toggle('active', btn.getAttribute('data-view') === viewId);

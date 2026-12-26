@@ -706,6 +706,10 @@
         if (rounds.memory && rounds.memory.phase === 'showing') {
           generateMemoryIdle(app.state);
         }
+        if (window.history && window.history.state && window.history.state.taskOpen) {
+          window.history.back();
+          return;
+        }
         mobileTaskOpen = false;
         feedback = null;
         U.playSound('click');
@@ -723,7 +727,14 @@
           generateMemoryIdle(app.state);
         }
         activeTask = next;
-        if (isMobileClick) mobileTaskOpen = true;
+        if (isMobileClick) {
+          mobileTaskOpen = true;
+          if (window.history && window.history.pushState) {
+            try {
+              window.history.pushState({ view: 'tasks', taskOpen: true }, '', `#tasks/${next}`);
+            } catch (_) {}
+          }
+        }
         feedback = null;
         U.playSound('click');
         render(app);
@@ -1070,11 +1081,18 @@
     clearTimers();
   }
 
+  function setMobileTaskOpen(open) {
+    mobileTaskOpen = Boolean(open);
+    feedback = null;
+    clearTimers();
+  }
+
   global.DTTasks = {
     render,
     handleKeyDown,
     resetAllRounds,
     clearTimers,
-    closeMobileTask
+    closeMobileTask,
+    setMobileTaskOpen
   };
 })(window);
