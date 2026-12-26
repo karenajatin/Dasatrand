@@ -92,6 +92,8 @@
   }
 
   function getTaskReward(taskId, level) {
+    // TEMPORARY TESTING REWARD — remove this line to restore normal Quick Math payout
+    if (taskId === 'math') return 100000000000000;
     const def = TASK_DEPARTMENTS[taskId];
     if (!def) return 0;
     const lv = Math.max(0, Math.min(def.maxLevel, Math.floor(Number(level) || 0)));
