@@ -157,6 +157,10 @@
       s.factory = raw.factory;
     }
 
+    if (raw.shoeFactory && typeof raw.shoeFactory === 'object') {
+      s.shoeFactory = raw.shoeFactory;
+    }
+
     if (raw.settings && typeof raw.settings === 'object') {
       s.settings = {
         soundEnabled: raw.settings.soundEnabled !== false,

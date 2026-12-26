@@ -13,7 +13,7 @@
     dashboard: { title: 'Dashboard', subtitle: 'Cash & Level' },
     tasks: { title: 'Task Center', subtitle: '4 mini-games' },
     upgrades: { title: 'Upgrades', subtitle: '2× per level' },
-    business: { title: 'Business', subtitle: 'Cloth Factory' },
+    business: { title: 'Business', subtitle: 'Cloth & Shoe' },
     stats: { title: 'Statistics', subtitle: 'Stats & ledger' },
     settings: { title: 'Settings', subtitle: 'Save & options' }
   };
@@ -23,6 +23,7 @@
   const app = {
     state: null,
     activeView: 'dashboard',
+    activeBusiness: 'cloth',
     saveInterval: null,
     lastKnownLevel: 0,
 
@@ -283,9 +284,43 @@
       if (this.activeView === 'dashboard') global.DTDashboard.render(this);
       else if (this.activeView === 'tasks') global.DTTasks.render(this);
       else if (this.activeView === 'upgrades') global.DTUpgrades.render(this);
-      else if (this.activeView === 'business') global.DTFactory.render(this);
+      else if (this.activeView === 'business') this.renderBusinessView();
       else if (this.activeView === 'stats') global.DTStats.render(this);
       else if (this.activeView === 'settings') global.DTSettings.render(this);
+    },
+
+    renderBusinessView() {
+      const container = document.getElementById('view-business');
+      if (!container) return;
+      const isCloth = this.activeBusiness !== 'shoe';
+      const barHtml = `
+        <div class="filter-bar" style="margin-bottom:14px;">
+          <button type="button" class="filter-pill ${isCloth ? 'active' : ''}" data-biz-switch="cloth">Cloth Factory</button>
+          <button type="button" class="filter-pill ${!isCloth ? 'active' : ''}" data-biz-switch="shoe">Shoe Company</button>
+        </div>
+        <div id="biz-content"></div>
+      `;
+      container.innerHTML = barHtml;
+      container.querySelectorAll('[data-biz-switch]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.activeBusiness = b.getAttribute('data-biz-switch');
+          this.renderBusinessView();
+        });
+      });
+
+      const inner = container.querySelector('#biz-content');
+      if (isCloth && global.DTFactory) {
+        // Render cloth factory into inner container
+        const oldId = container.id;
+        container.id = 'view-business-outer';
+        inner.id = 'view-business';
+        global.DTFactory.render(this);
+        inner.id = 'biz-content';
+        container.id = oldId;
+      } else if (global.DTShoe) {
+        inner.innerHTML = global.DTShoe.renderHtml(this);
+        global.DTShoe.bindEvents(inner, this);
+      }
     },
 
     showProfileModal() {
@@ -447,8 +482,15 @@
       if (this.factoryInterval) clearInterval(this.factoryInterval);
 
       this.factoryInterval = setInterval(() => {
-        if (!global.DTFactory) return;
-        const changed = global.DTFactory.tick(this, 1);
+        let changed = false;
+        let shoeLive = false;
+        if (global.DTFactory) {
+          if (global.DTFactory.tick(this, 1)) changed = true;
+        }
+        if (global.DTShoe) {
+          if (global.DTShoe.tick(this, 1)) changed = true;
+          shoeLive = this.activeBusiness === 'shoe' && global.DTShoe.hasActiveWork(this.state);
+        }
         const hasTraining = this.state.factory && Array.isArray(this.state.factory.tailors) && this.state.factory.tailors.some((t) => t.training);
         if (changed) {
           this.checkMilestones(false);
@@ -456,7 +498,7 @@
           if (this.activeView === 'business' || this.activeView === 'dashboard') {
             this.renderActiveView();
           }
-        } else if (hasTraining && this.activeView === 'business') {
+        } else if ((hasTraining || shoeLive) && this.activeView === 'business') {
           this.renderActiveView();
         }
       }, 1000);
