@@ -173,6 +173,17 @@
       if (headerUndo) {
         headerUndo.addEventListener('click', () => global.DTUpgrades.undoLastUpgrade(this));
       }
+      const headerProfile = document.getElementById('header-profile-btn');
+      if (headerProfile) {
+        headerProfile.addEventListener('click', () => this.showProfileModal());
+      }
+      const sidebarProfile = document.getElementById('sidebar-profile-card');
+      if (sidebarProfile) {
+        sidebarProfile.addEventListener('click', () => {
+          closeDrawer();
+          this.showProfileModal();
+        });
+      }
       document.getElementById('sidebar-close-btn').addEventListener('click', closeDrawer);
       backdrop.addEventListener('click', closeDrawer);
 
@@ -227,6 +238,55 @@
       else if (this.activeView === 'settings') global.DTSettings.render(this);
     },
 
+    showProfileModal() {
+      const s = this.state;
+      const acc = s.account;
+      if (!acc) return;
+      const root = document.getElementById('modal-root');
+      if (!root) return;
+      const clock = C.getGameClock(acc.createdAt);
+      const lvInfo = C.getPlayerLevelInfo(s.lifetimeEarnings);
+      const initial = (acc.name || '?').trim().charAt(0).toUpperCase();
+
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      backdrop.innerHTML = `
+        <div class="modal-card" role="dialog" aria-modal="true" aria-label="Profile">
+          <div class="modal-header">
+            <h3>Profile</h3>
+            <button type="button" class="icon-btn" data-close aria-label="Close">${U.icon('x')}</button>
+          </div>
+          <div class="modal-body stack-md">
+            <div class="profile-modal-head">
+              <span class="profile-avatar profile-avatar-lg">${U.escapeHtml(initial)}</span>
+              <div>
+                <div class="profile-modal-name">${U.escapeHtml(acc.name)}</div>
+                <div class="profile-modal-sub">${U.escapeHtml(acc.country)} · Age ${acc.age}</div>
+              </div>
+              <span class="tag tag-blue tabular" style="margin-left:auto;">Day ${clock.day}</span>
+            </div>
+            <div class="product-stats-row">
+              <div><div class="pstat-label">Cash</div><div class="pstat-val tabular text-green">${U.formatMoney(s.cash)}</div></div>
+              <div><div class="pstat-label">Level</div><div class="pstat-val tabular">Lv ${lvInfo.level}</div></div>
+              <div><div class="pstat-label">Tasks</div><div class="pstat-val tabular">${S.getTotalTasksCompleted(s)}</div></div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-open-settings>${U.icon('settings')} Settings</button>
+            <button type="button" class="btn btn-primary" data-close>Done</button>
+          </div>
+        </div>
+      `;
+      const close = () => backdrop.remove();
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+      backdrop.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
+      backdrop.querySelector('[data-open-settings]').addEventListener('click', () => {
+        close();
+        this.navigate('settings');
+      });
+      root.appendChild(backdrop);
+    },
+
     updateHud() {
       const s = this.state;
       const cashEl = document.getElementById('header-cash');
@@ -234,16 +294,36 @@
 
       const dayPill = document.getElementById('header-day-pill');
       const dayEl = document.getElementById('header-day');
+      const profBtn = document.getElementById('header-profile-btn');
+      const profAv = document.getElementById('header-profile-avatar');
+      const sbProf = document.getElementById('sidebar-profile-card');
+      const sbAv = document.getElementById('sidebar-profile-avatar');
+      const sbName = document.getElementById('sidebar-profile-name');
+      const sbSub = document.getElementById('sidebar-profile-sub');
       if (dayPill && dayEl) {
         if (s.account) {
           const clock = C.getGameClock(s.account.createdAt);
           const minsLeft = Math.floor(clock.nextDayInSec / 60);
           const secsLeft = String(clock.nextDayInSec % 60).padStart(2, '0');
+          const initial = (s.account.name || '?').trim().charAt(0).toUpperCase();
           dayEl.textContent = `Day ${clock.day}`;
           dayPill.title = `10 real min = 1 day · Next day in ${minsLeft}:${secsLeft}`;
           dayPill.classList.remove('hidden');
+          if (profBtn && profAv) {
+            profAv.textContent = initial;
+            profBtn.title = `${s.account.name} (${s.account.country})`;
+            profBtn.classList.remove('hidden');
+          }
+          if (sbProf && sbAv && sbName && sbSub) {
+            sbAv.textContent = initial;
+            sbName.textContent = s.account.name;
+            sbSub.textContent = `${s.account.country} · Day ${clock.day}`;
+            sbProf.classList.remove('hidden');
+          }
         } else {
           dayPill.classList.add('hidden');
+          if (profBtn) profBtn.classList.add('hidden');
+          if (sbProf) sbProf.classList.add('hidden');
         }
       }
 
