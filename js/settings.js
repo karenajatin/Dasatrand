@@ -5,6 +5,7 @@
 (function (global) {
   'use strict';
 
+  const C = global.DTConfig;
   const S = global.DTState;
   const U = global.DTUtils;
 
@@ -13,9 +14,34 @@
     if (!container) return;
     const state = app.state;
     const sets = state.settings;
+    const acc = state.account;
+    const clock = acc ? C.getGameClock(acc.createdAt) : null;
 
     container.innerHTML = `
       <div class="stack-lg" style="max-width:780px;">
+        ${acc ? `
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">${U.icon('award')} Account</h3>
+              <span class="tag tag-blue tabular">Day ${clock.day}</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;">
+              <div style="background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:10px 12px;">
+                <div class="pstat-label">Name</div>
+                <div class="pstat-val">${U.escapeHtml(acc.name)}</div>
+              </div>
+              <div style="background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:10px 12px;">
+                <div class="pstat-label">Age</div>
+                <div class="pstat-val tabular">${acc.age}</div>
+              </div>
+              <div style="background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:10px 12px;">
+                <div class="pstat-label">Country</div>
+                <div class="pstat-val">${U.escapeHtml(acc.country)}</div>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">${U.icon('settings')} Preferences</h3>

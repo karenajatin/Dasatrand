@@ -38,6 +38,113 @@
       this.updateHud();
       this.renderActiveView();
       this.startLoops();
+
+      if (!this.state.account) {
+        this.showOnboarding();
+      }
+    },
+
+    showOnboarding() {
+      const root = document.getElementById('onboarding-root');
+      if (!root) return;
+      root.classList.remove('hidden');
+
+      const renderWelcome = () => {
+        root.innerHTML = `
+          <div class="onboarding-card">
+            <div class="onboarding-logo" aria-hidden="true">
+              <svg viewBox="0 0 32 32" fill="none">
+                <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#obLogoGrad)" />
+                <path d="M9 21L14 15.5L18 18.5L23.5 11" stroke="#04130d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M19.5 11H23.5V15" stroke="#04130d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+                <defs>
+                  <linearGradient id="obLogoGrad" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+                    <stop stop-color="#34d399" />
+                    <stop offset="1" stop-color="#059669" />
+                  </linearGradient>
+                </defs>
+              </svg>
+            </div>
+            <h1 class="onboarding-title">DASATREND</h1>
+            <p class="onboarding-sub">Start from $0 · 10 min = 1 day</p>
+            <button type="button" class="btn-google" id="ob-google-btn">
+              <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+                <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+                <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+                <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+                <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C41.2 35.2 44 30 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+              </svg>
+              Continue with Google
+            </button>
+          </div>
+        `;
+        document.getElementById('ob-google-btn').addEventListener('click', () => {
+          U.playSound('click');
+          renderForm();
+        });
+      };
+
+      const renderForm = () => {
+        const opts = C.COUNTRIES.map((c) => `<option value="${U.escapeHtml(c)}">${U.escapeHtml(c)}</option>`).join('');
+        root.innerHTML = `
+          <div class="onboarding-card" style="text-align:left;">
+            <h2 style="font-size:20px;font-weight:800;margin-bottom:4px;">Create Account</h2>
+            <p class="form-hint" style="margin-bottom:16px;">Time starts on confirm (10 min = 1 day)</p>
+            <form id="ob-profile-form" class="stack-md">
+              <div class="form-group">
+                <label class="form-label" for="ob-name">Name</label>
+                <input id="ob-name" class="input" type="text" maxlength="32" placeholder="Your name" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="ob-age">Age</label>
+                <input id="ob-age" class="input tabular" type="number" min="10" max="100" placeholder="18" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="ob-country">Country</label>
+                <select id="ob-country" class="select" required>${opts}</select>
+              </div>
+              <div id="ob-err" class="form-error hidden"></div>
+              <button type="submit" class="btn btn-primary btn-lg btn-block">Confirm &amp; Start</button>
+            </form>
+          </div>
+        `;
+        document.getElementById('ob-name').focus();
+        document.getElementById('ob-profile-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = (document.getElementById('ob-name').value || '').trim().replace(/\s+/g, ' ');
+          const age = Math.floor(Number(document.getElementById('ob-age').value));
+          const country = document.getElementById('ob-country').value;
+          const errEl = document.getElementById('ob-err');
+
+          if (name.length < 2) {
+            errEl.textContent = 'Enter a valid name (2+ chars).';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          if (!Number.isFinite(age) || age < 10 || age > 100) {
+            errEl.textContent = 'Enter age between 10 and 100.';
+            errEl.classList.remove('hidden');
+            return;
+          }
+
+          this.state.account = {
+            name,
+            age,
+            country,
+            provider: 'google',
+            createdAt: Date.now()
+          };
+          S.saveState(this.state);
+          root.classList.add('hidden');
+          root.innerHTML = '';
+          U.playSound('milestone');
+          U.showToast(`Welcome, ${name}!`, 'Day 1 started', 'success');
+          this.updateHud();
+          this.renderActiveView();
+        });
+      };
+
+      renderWelcome();
     },
 
     injectStaticIcons() {
@@ -125,6 +232,21 @@
       const cashEl = document.getElementById('header-cash');
       if (cashEl) cashEl.textContent = U.formatMoney(s.cash);
 
+      const dayPill = document.getElementById('header-day-pill');
+      const dayEl = document.getElementById('header-day');
+      if (dayPill && dayEl) {
+        if (s.account) {
+          const clock = C.getGameClock(s.account.createdAt);
+          const minsLeft = Math.floor(clock.nextDayInSec / 60);
+          const secsLeft = String(clock.nextDayInSec % 60).padStart(2, '0');
+          dayEl.textContent = `Day ${clock.day}`;
+          dayPill.title = `10 real min = 1 day · Next day in ${minsLeft}:${secsLeft}`;
+          dayPill.classList.remove('hidden');
+        } else {
+          dayPill.classList.add('hidden');
+        }
+      }
+
       const undoBtn = document.getElementById('header-undo-btn');
       if (undoBtn) {
         const u = s.lastUndo;
@@ -185,6 +307,9 @@
       S.saveState(this.state);
       this.updateHud();
       this.renderActiveView();
+      if (!this.state.account) {
+        this.showOnboarding();
+      }
     },
 
     startLoops() {
@@ -192,8 +317,7 @@
       this.saveInterval = setInterval(() => {
         S.recordHistorySnapshot(this.state, false);
         S.saveState(this.state);
-        const saveText = document.getElementById('save-indicator-text');
-        if (saveText) saveText.textContent = `Saved ${U.formatRelativeTime(this.state.lastSavedAt)}`;
+        this.updateHud();
       }, 10000);
     }
   };

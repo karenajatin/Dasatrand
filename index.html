@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DASATREND — Business Empire Simulation</title>
   <meta name="description" content="Start from $0, complete interactive tasks, upgrade earning departments, and build your digital business empire." />
-  <link rel="stylesheet" href="css/theme.css?v=8" />
-  <link rel="stylesheet" href="css/layout.css?v=8" />
-  <link rel="stylesheet" href="css/components.css?v=8" />
+  <link rel="stylesheet" href="css/theme.css?v=9" />
+  <link rel="stylesheet" href="css/layout.css?v=9" />
+  <link rel="stylesheet" href="css/components.css?v=9" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -85,6 +85,10 @@
           </div>
         </div>
         <div class="topbar-right">
+          <div class="topbar-pill day-pill hidden" id="header-day-pill" title="10 real minutes = 1 game day">
+            <span class="pill-icon" data-icon="clock"></span>
+            <strong class="tabular" id="header-day">Day 1</strong>
+          </div>
           <button id="header-undo-btn" class="btn btn-sm btn-secondary hidden" type="button" title="Undo last upgrade"></button>
           <div class="topbar-pill cash-pill" id="header-cash-pill" title="Available cash balance">
             <span class="pill-icon" data-icon="wallet"></span>
@@ -105,19 +109,22 @@
     </div>
   </div>
 
+  <!-- Onboarding Gate (shown until account is created) -->
+  <div id="onboarding-root" class="onboarding-overlay hidden" role="dialog" aria-modal="true"></div>
+
   <!-- Toasts & Modals -->
   <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
   <div id="modal-root"></div>
 
   <!-- Scripts (loaded in dependency order; works on both file:// and HTTP) -->
-  <script src="js/config.js?v=8"></script>
-  <script src="js/state.js?v=8"></script>
-  <script src="js/utils.js?v=8"></script>
-  <script src="js/tasks.js?v=8"></script>
-  <script src="js/upgrades.js?v=8"></script>
-  <script src="js/dashboard.js?v=8"></script>
-  <script src="js/stats.js?v=8"></script>
-  <script src="js/settings.js?v=8"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/config.js?v=9"></script>
+  <script src="js/state.js?v=9"></script>
+  <script src="js/utils.js?v=9"></script>
+  <script src="js/tasks.js?v=9"></script>
+  <script src="js/upgrades.js?v=9"></script>
+  <script src="js/dashboard.js?v=9"></script>
+  <script src="js/stats.js?v=9"></script>
+  <script src="js/settings.js?v=9"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>

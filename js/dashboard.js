@@ -250,6 +250,26 @@
           </button>
         </div>
 
+        <!-- 4 Highlighted Empire Modules (2x2 Grid above Growth Graph) -->
+        <div class="empire-hub-grid" aria-label="Main modules">
+          <button type="button" class="empire-hub-btn hub-business" data-hub="Business">
+            <span class="hub-icon">${U.icon('business')}</span>
+            <span class="hub-label">Business</span>
+          </button>
+          <button type="button" class="empire-hub-btn hub-stocks" data-hub="Stocks">
+            <span class="hub-icon">${U.icon('trendingUp')}</span>
+            <span class="hub-label">Stocks</span>
+          </button>
+          <button type="button" class="empire-hub-btn hub-realestate" data-hub="Real Estate">
+            <span class="hub-icon">${U.icon('home')}</span>
+            <span class="hub-label">Real Estate</span>
+          </button>
+          <button type="button" class="empire-hub-btn hub-finance" data-hub="Finance">
+            <span class="hub-icon">${U.icon('dollar')}</span>
+            <span class="hub-label">Finance</span>
+          </button>
+        </div>
+
         <!-- Growth & Breakdown -->
         <div class="grid-2-uneven">
           <div class="card">
@@ -273,6 +293,14 @@
 
     container.querySelectorAll('[data-goto]').forEach((btn) => {
       btn.addEventListener('click', () => app.navigate(btn.getAttribute('data-goto')));
+    });
+
+    container.querySelectorAll('[data-hub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-hub');
+        U.playSound('click');
+        U.showToast(name, 'Coming next', 'info');
+      });
     });
   }
 

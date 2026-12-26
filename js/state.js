@@ -20,7 +20,8 @@
       createdAt: now,
       lastSavedAt: now,
 
-      // Strictly starts at $0, no upgrades
+      // Strictly starts at $0, no upgrades, no account yet
+      account: null, // { name, age, country, provider: 'google', createdAt }
       cash: 0,
       lifetimeEarnings: 0,
       taskIncome: 0,
@@ -65,6 +66,22 @@
 
     s.createdAt = Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : s.createdAt;
     s.lastSavedAt = Number.isFinite(Number(raw.lastSavedAt)) ? Number(raw.lastSavedAt) : Date.now();
+
+    if (raw.account && typeof raw.account === 'object') {
+      const name = String(raw.account.name || '').trim().slice(0, 32);
+      const age = sanitizeInt(raw.account.age, 0, 10, 100);
+      const country = String(raw.account.country || '').trim().slice(0, 40);
+      const createdAt = Number(raw.account.createdAt);
+      if (name.length >= 2 && age >= 10 && country && Number.isFinite(createdAt) && createdAt > 0) {
+        s.account = {
+          name,
+          age,
+          country,
+          provider: 'google',
+          createdAt
+        };
+      }
+    }
 
     s.cash = sanitizeNumber(raw.cash, 0, 0);
     s.taskIncome = sanitizeNumber(raw.taskIncome, 0, 0);

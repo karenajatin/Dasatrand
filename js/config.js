@@ -130,10 +130,48 @@
     };
   }
 
+  // Time factor: 10 real minutes = 1 game day (always running since account creation)
+  const MS_PER_GAME_DAY = 10 * 60 * 1000;
+
+  const COUNTRIES = [
+    'India',
+    'United States',
+    'United Kingdom',
+    'Canada',
+    'Australia',
+    'United Arab Emirates',
+    'Singapore',
+    'Germany',
+    'France',
+    'Japan',
+    'South Korea',
+    'Brazil',
+    'South Africa',
+    'Other'
+  ];
+
+  function getGameClock(accountCreatedAt) {
+    const start = Number(accountCreatedAt);
+    if (!Number.isFinite(start) || start <= 0) {
+      return { day: 1, elapsedDays: 0, dayProgressPct: 0, nextDayInSec: 600 };
+    }
+    const elapsedMs = Math.max(0, Date.now() - start);
+    const completedDays = Math.floor(elapsedMs / MS_PER_GAME_DAY);
+    const msIntoDay = elapsedMs % MS_PER_GAME_DAY;
+    return {
+      day: completedDays + 1,
+      elapsedDays: completedDays,
+      dayProgressPct: Math.round((msIntoDay / MS_PER_GAME_DAY) * 100),
+      nextDayInSec: Math.ceil((MS_PER_GAME_DAY - msIntoDay) / 1000)
+    };
+  }
+
   global.DTConfig = {
     STORAGE_KEY,
     LEGACY_STORAGE_KEYS,
     SAVE_VERSION,
+    MS_PER_GAME_DAY,
+    COUNTRIES,
     TASK_UPGRADE_COSTS,
     TASK_ORDER,
     TASK_DEPARTMENTS,
@@ -141,6 +179,7 @@
     roundMoney,
     getTaskReward,
     getTaskUpgradeCost,
-    getPlayerLevelInfo
+    getPlayerLevelInfo,
+    getGameClock
   };
 })(window);
