@@ -37,13 +37,14 @@
     wiring: { id: 'wiring', name: 'Basic Wiring', cost: 40, icon: 'cpu' }
   };
 
-  // Modular machinery (Next Cost = Base * 1.15^Owned)
+  // Modular machinery (Next Cost = Base * 1.15^Owned; bigger machines take more space units)
   const MACHINES = {
-    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.15, speedPerMin: 2, icon: 'edit' },
-    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 260, growth: 1.15, speedPerMin: 7, icon: 'settings' },
-    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 900, growth: 1.15, speedPerMin: 22, icon: 'layers' }
+    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.15, speedPerMin: 2, size: 1, icon: 'edit' },
+    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 260, growth: 1.15, speedPerMin: 7, size: 2, icon: 'settings' },
+    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 900, growth: 1.15, speedPerMin: 22, size: 4, icon: 'layers' }
   };
   const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
+  const ELEC_BILL_DAYS = 30; // Monthly electricity bill (30 game days)
 
   // 4 raw material tiers (Arcade ratio: sell value comfortably outpaces sink ~1.2–1.3x)
   const MATERIALS = {
@@ -76,6 +77,7 @@
       spaceMode: null,        // 'rent' | 'buy' | null
       electricity: false,
       wiring: false,
+      autoPayElec: true,
       powerOn: true,
       unpaidElecDays: 0,
       owedElec: 0,
@@ -161,6 +163,7 @@
     if (!f.materials) f.materials = { cotton: 0, combed: 0, silk: 0, royal: 0 };
     if (!MATERIALS[f.activeMaterial]) f.activeMaterial = 'cotton';
     if (f.powerOn === undefined) f.powerOn = true;
+    if (f.autoPayElec === undefined) f.autoPayElec = true;
     if (f.sealed === undefined) f.sealed = false;
     if (!Number.isFinite(Number(f.unpaidElecDays))) f.unpaidElecDays = 0;
     if (!Number.isFinite(Number(f.owedElec))) f.owedElec = 0;
@@ -169,6 +172,47 @@
     }
     syncMachineSlots(f);
     return f;
+  }
+
+  function getUsedSpaceUnits(f) {
+    return MACHINE_ORDER.reduce((sum, id) => sum + (f.machines[id] || 0) * ((MACHINES[id] && MACHINES[id].size) || 1), 0);
+  }
+
+  function getResaleValue(f) {
+    if (!f) return 0;
+    const space = getSpaceDef(f);
+    let total = 0;
+    if (space && f.spaceMode === 'buy') total += Math.round(space.buyCost * 0.6);
+    MACHINE_ORDER.forEach((id) => {
+      const cnt = f.machines[id] || 0;
+      for (let i = 0; i < cnt; i++) {
+        total += Math.round(getMachineCost(id, i) * 0.6);
+      }
+    });
+    MATERIAL_ORDER.forEach((id) => {
+      total += Math.round((f.materials[id] || 0) * MATERIALS[id].buyCost * 0.7);
+    });
+    total += Math.round(f.clothValue || 0);
+    return Math.max(0, Math.round(total));
+  }
+
+  function liquidateFactory(app, silent) {
+    const f = ensureFactory(app.state);
+    const gross = getResaleValue(f);
+    const owed = Math.round(f.owedElec || 0);
+    const net = Math.max(0, gross - owed);
+    if (net > 0) {
+      app.state.cash = Math.round(app.state.cash + net);
+      app.state.lifetimeEarnings = Math.round(app.state.lifetimeEarnings + net);
+      S.addLedgerEntry(app.state, 'task', 'Cloth Factory Closed', `Sold all assets (net after $${owed} bill)`, net);
+    }
+    app.state.factory = createDefaultFactoryState();
+    if (!silent) {
+      U.playSound('success');
+      U.showToast('Factory Closed', `Sold all assets · +${U.formatMoney(net)}`, 'info');
+      app.onStateChanged();
+    }
+    return net;
   }
 
   function getDailyElectricityCost(f) {
@@ -291,33 +335,33 @@
       }
     });
 
-    // 2. Daily Electricity Bill (Base $500 + $100/machine + $20/tailor)
+    // 2. Monthly Electricity Bill (every 30 game days, respects Auto-Pay toggle)
     if (state.account && f.electricity && f.spaceTier > 0) {
       const clock = C.getGameClock(state.account.createdAt);
       const lastElec = f.lastElecDay || clock.day;
-      if (clock.day > lastElec) {
-        const daysDue = Math.min(3, clock.day - lastElec);
-        f.lastElecDay = clock.day;
-        const dailyCost = getDailyElectricityCost(f);
-        const totalDue = dailyCost * daysDue;
+      if (clock.day - lastElec >= ELEC_BILL_DAYS) {
+        const monthsDue = Math.min(3, Math.floor((clock.day - lastElec) / ELEC_BILL_DAYS));
+        f.lastElecDay = lastElec + monthsDue * ELEC_BILL_DAYS;
+        const monthlyCost = getDailyElectricityCost(f);
+        const totalDue = monthlyCost * monthsDue;
         if (totalDue > 0) {
-          if (state.cash >= totalDue && !f.sealed) {
+          if (f.autoPayElec !== false && state.cash >= totalDue && !f.sealed) {
             state.cash = Math.max(0, Math.round(state.cash - totalDue));
             f.totalExpenses = Math.round((f.totalExpenses || 0) + totalDue);
             f.powerOn = true;
             f.unpaidElecDays = 0;
             f.owedElec = 0;
-            S.addLedgerEntry(state, 'upgrade', 'Electricity Bill', `${daysDue}d power`, -totalDue);
+            S.addLedgerEntry(state, 'upgrade', 'Electricity Bill', `Auto-paid ${monthsDue}mo`, -totalDue);
             changed = true;
           } else {
             f.powerOn = false;
-            f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + daysDue);
+            f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + monthsDue);
             f.owedElec = Math.round((f.owedElec || 0) + totalDue);
             if (f.unpaidElecDays >= MAX_UNPAID_ELEC_DAYS) {
               f.sealed = true;
-              U.showToast('Factory Sealed!', `Unpaid electricity ${MAX_UNPAID_ELEC_DAYS} days`, 'error');
+              U.showToast('Factory Sealed!', `Unpaid electricity ${MAX_UNPAID_ELEC_DAYS} months`, 'error');
             } else {
-              U.showToast('Power Cut!', `Unpaid electricity (${f.unpaidElecDays}/${MAX_UNPAID_ELEC_DAYS}d)`, 'warning');
+              U.showToast('Power Cut!', f.autoPayElec === false ? 'Auto-Pay is OFF — pay monthly bill' : 'Insufficient cash for bill', 'warning');
             }
             changed = true;
           }
@@ -436,11 +480,12 @@
       U.showToast('Need Space', 'Rent or buy space first', 'warning');
       return;
     }
-    if (getTotalMachines(f) >= space.maxMachines) {
-      U.showToast('Space Full', `Max ${space.maxMachines} machines`, 'warning');
+    const def = MACHINES[machineId];
+    const usedUnits = getUsedSpaceUnits(f);
+    if (usedUnits + def.size > space.maxMachines) {
+      U.showToast('Space Full', `${def.name} needs ${def.size} units (${space.maxMachines - usedUnits} free)`, 'warning');
       return;
     }
-    const def = MACHINES[machineId];
     const cost = getMachineCost(machineId, f.machines[machineId] || 0);
     if (!spend(app.state, f, cost, `Machine: ${def.name}`, `+${def.speedPerMin} cloth/min`)) return;
     f.machines[machineId] = (f.machines[machineId] || 0) + 1;
@@ -621,12 +666,24 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${gateHtml}<span class="tag tag-blue tabular">Rent Day ${(f.lastBilledDay || 1) + BILLING_PERIOD_DAYS}</span></div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border-subtle);">
-            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
-              <input type="checkbox" id="fac-autosell" ${f.autoSell ? 'checked' : ''} /> Auto-Sell
-            </label>
-            <button type="button" class="btn btn-sm btn-primary" id="fac-sell-btn" ${f.clothStock > 0 ? '' : 'disabled'}>
-              Sell ${f.clothStock || 0} (${U.formatMoney(f.clothValue || 0)})
-            </button>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" id="fac-autosell" ${f.autoSell ? 'checked' : ''} /> Auto-Sell
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" id="fac-autopay-elec" ${f.autoPayElec !== false ? 'checked' : ''} /> Auto-Pay Bill
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-primary" id="fac-sell-btn" ${f.clothStock > 0 ? '' : 'disabled'}>
+                Sell ${f.clothStock || 0} (${U.formatMoney(f.clothValue || 0)})
+              </button>
+              ${(f.spaceTier > 0 || r.totalMachines > 0) ? `
+                <button type="button" class="btn btn-sm btn-danger" id="fac-close-btn">
+                  Close &amp; Sell All (${U.formatMoney(getResaleValue(f))})
+                </button>
+              ` : ''}
+            </div>
           </div>
         </div>
 
@@ -698,12 +755,14 @@
   }
 
   function renderMachines(state, f, r) {
-    const maxM = r.space ? r.space.maxMachines : 0;
+    const maxUnits = r.space ? r.space.maxMachines : 0;
+    const usedUnits = getUsedSpaceUnits(f);
     const cards = MACHINE_ORDER.map((id) => {
       const m = MACHINES[id];
       const owned = f.machines[id] || 0;
       const cost = getMachineCost(id, owned);
-      const can = r.space && r.totalMachines < maxM && state.cash >= cost;
+      const fits = usedUnits + m.size <= maxUnits;
+      const can = r.space && fits && state.cash >= cost;
       return `
         <div class="card stack-md" style="padding:15px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -711,20 +770,20 @@
               <span class="upgrade-icon" style="width:38px;height:38px;color:var(--blue-400);">${U.icon(m.icon)}</span>
               <div>
                 <strong>${m.name}</strong>
-                <div class="text-muted" style="font-size:12px;">+${m.speedPerMin} cloth/min</div>
+                <div class="text-muted" style="font-size:12px;">+${m.speedPerMin} cloth/min · Size: ${m.size} unit${m.size > 1 ? 's' : ''}</div>
               </div>
             </div>
             <span class="tag tag-blue tabular">Owned: ${owned}</span>
           </div>
           <button type="button" class="btn btn-primary btn-block" data-buy-machine="${id}" ${can ? '' : 'disabled'}>
-            ${!r.space ? 'Rent/Buy Space First' : r.totalMachines >= maxM ? `Space Full (${maxM})` : `Buy · ${U.formatMoney(cost)}`}
+            ${!r.space ? 'Rent/Buy Space First' : !fits ? `Need ${m.size} free units` : `Buy · ${U.formatMoney(cost)}`}
           </button>
         </div>
       `;
     }).join('');
     return `
       <div class="stack-md">
-        <div class="tag tag-muted tabular" style="align-self:flex-start;">Machines: ${r.totalMachines} / ${maxM}</div>
+        <div class="tag tag-muted tabular" style="align-self:flex-start;">Space Used: ${usedUnits} / ${maxUnits} units</div>
         <div class="grid-3">${cards}</div>
       </div>
     `;
@@ -905,8 +964,16 @@
     if (payElecBtn) payElecBtn.addEventListener('click', () => payElectricityBill(app));
     const autoSell = document.getElementById('fac-autosell');
     if (autoSell) autoSell.addEventListener('change', (e) => { f.autoSell = e.target.checked; S.saveState(app.state); });
+    const autoPayElec = document.getElementById('fac-autopay-elec');
+    if (autoPayElec) autoPayElec.addEventListener('change', (e) => { f.autoPayElec = e.target.checked; S.saveState(app.state); });
     const sellBtn = document.getElementById('fac-sell-btn');
     if (sellBtn) sellBtn.addEventListener('click', () => sellClothStock(app));
+    const closeBtn = document.getElementById('fac-close-btn');
+    if (closeBtn) closeBtn.addEventListener('click', () => {
+      if (window.confirm(`Close Cloth Factory and sell all assets for ${U.formatMoney(getResaleValue(f))}?`)) {
+        liquidateFactory(app, false);
+      }
+    });
     container.querySelectorAll('[data-assign-slot]').forEach((b) => {
       b.addEventListener('click', () => {
         const slotId = b.getAttribute('data-assign-slot');
@@ -957,6 +1024,9 @@
     getMachineCost,
     getTailorHireCost,
     getDailyElectricityCost,
+    getUsedSpaceUnits,
+    getResaleValue,
+    liquidateFactory,
     getRates,
     assignTailorToMachine,
     removeTailorFromMachine,

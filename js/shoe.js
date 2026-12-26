@@ -45,14 +45,15 @@
     wiring: { id: 'wiring', name: 'Basic Wiring', cost: 500, icon: 'cpu' }
   };
 
-  // 4 Modular Machines (Next Cost = Base * 1.15^Owned)
+  // 4 Modular Machines (Next Cost = Base * 1.15^Owned; bigger machines take more space units)
   const MACHINES = {
-    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials', baseCost: 2000, growth: 1.15, icon: 'scissors' },
-    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body', baseCost: 3500, growth: 1.15, icon: 'edit' },
-    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles', baseCost: 4000, growth: 1.15, icon: 'layers' },
-    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging', baseCost: 2500, growth: 1.15, icon: 'sparkles' }
+    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials', baseCost: 2000, growth: 1.15, size: 1, icon: 'scissors' },
+    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body', baseCost: 3500, growth: 1.15, size: 2, icon: 'edit' },
+    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles', baseCost: 4000, growth: 1.15, size: 3, icon: 'layers' },
+    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging', baseCost: 2500, growth: 1.15, size: 1, icon: 'sparkles' }
   };
   const MACHINE_ORDER = ['cutting', 'stitching', 'soling', 'finishing'];
+  const ELEC_BILL_DAYS = 30; // Monthly electricity bill (30 game days)
 
   // 4 Raw Material Grades
   const MATERIALS = {
@@ -92,10 +93,12 @@
       spaceMode: null, // 'rent' | 'buy' | null
       electricity: false,
       wiring: false,
+      autoPayElec: true,
       powerOn: true,
       unpaidElecDays: 0,
       owedElec: 0,
       sealed: false,
+      lastElecDay: 1,
       machines: { cutting: 0, stitching: 0, soling: 0, finishing: 0 },
       machineSlots: [], // [{ id, num, type, assignedEmployeeId }]
       employees: [], // [{ id, name, skills: { cutting, stitching, soling, design }, assignedMachineId, training }]
@@ -181,13 +184,56 @@
     });
     if (!MATERIALS[f.activeMaterial]) f.activeMaterial = 'basic';
     if (f.powerOn === undefined) f.powerOn = true;
+    if (f.autoPayElec === undefined) f.autoPayElec = true;
     if (f.sealed === undefined) f.sealed = false;
+    if (!Number.isFinite(Number(f.lastElecDay))) f.lastElecDay = 1;
     if (!Number.isFinite(Number(f.unpaidElecDays))) f.unpaidElecDays = 0;
     if (!Number.isFinite(Number(f.owedElec))) f.owedElec = 0;
     if (!Number.isFinite(Number(f.lastDailyDay))) f.lastDailyDay = 1;
     if (!Number.isFinite(Number(f.lastRentDay))) f.lastRentDay = 1;
     syncMachineSlots(f);
     return f;
+  }
+
+  function getUsedSpaceUnits(f) {
+    return MACHINE_ORDER.reduce((sum, id) => sum + (f.machines[id] || 0) * ((MACHINES[id] && MACHINES[id].size) || 1), 0);
+  }
+
+  function getResaleValue(f) {
+    if (!f) return 0;
+    const space = getSpaceDef(f);
+    let total = 0;
+    if (space && f.spaceMode === 'buy') total += Math.round(space.buyCost * 0.6);
+    MACHINE_ORDER.forEach((id) => {
+      const cnt = f.machines[id] || 0;
+      for (let i = 0; i < cnt; i++) {
+        total += Math.round(getMachineCost(id, i) * 0.6);
+      }
+    });
+    MATERIAL_ORDER.forEach((id) => {
+      total += Math.round((f.materials[id] || 0) * MATERIALS[id].buyCost * 0.7);
+    });
+    total += Math.round(f.shoeValue || 0);
+    return Math.max(0, Math.round(total));
+  }
+
+  function liquidateShoe(app, silent) {
+    const f = ensureShoe(app.state);
+    const gross = getResaleValue(f);
+    const owed = Math.round(f.owedElec || 0);
+    const net = Math.max(0, gross - owed);
+    if (net > 0) {
+      app.state.cash = C.roundMoney(app.state.cash + net);
+      app.state.lifetimeEarnings = C.roundMoney(app.state.lifetimeEarnings + net);
+      S.addLedgerEntry(app.state, 'task', 'Shoe Company Closed', `Sold all assets (net after $${owed} bill)`, net);
+    }
+    app.state.shoeFactory = createDefaultShoeState();
+    if (!silent) {
+      U.playSound('success');
+      U.showToast('Shoe Company Closed', `Sold all assets · +${U.formatMoney(net)}`, 'info');
+      app.onStateChanged();
+    }
+    return net;
   }
 
   function getDailyElectricityCost(f) {
@@ -374,39 +420,43 @@
 
     const clock = app.state.account ? C.getGameClock(app.state.account.createdAt) : { day: 1 };
 
-    // 2. Daily reset + daily electricity bill (with Power Cut & 3-day Seal) & salaries
-    if (clock.day > f.lastDailyDay) {
-      const daysPassed = Math.min(3, clock.day - f.lastDailyDay);
-      f.lastDailyDay = clock.day;
-      f.dailyRevenue = 0;
-      f.dailyExpenses = 0;
-      const r0 = getRates(f);
-      const elecDue = r0.dailyElectricity * daysPassed;
-      const salDue = r0.dailySalary * daysPassed;
-
+    // 2. Monthly electricity bill (every 30 game days, respects Auto-Pay)
+    if (f.electricity && f.spaceTier > 0 && clock.day - (f.lastElecDay || 1) >= ELEC_BILL_DAYS) {
+      const monthsDue = Math.min(3, Math.floor((clock.day - (f.lastElecDay || 1)) / ELEC_BILL_DAYS));
+      f.lastElecDay = (f.lastElecDay || 1) + monthsDue * ELEC_BILL_DAYS;
+      const elecDue = getDailyElectricityCost(f) * monthsDue;
       if (elecDue > 0) {
-        if (app.state.cash >= elecDue && !f.sealed) {
+        if (f.autoPayElec !== false && app.state.cash >= elecDue && !f.sealed) {
           app.state.cash = C.roundMoney(app.state.cash - elecDue);
           f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + elecDue);
           f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + elecDue);
           f.powerOn = true;
           f.unpaidElecDays = 0;
           f.owedElec = 0;
-          S.addLedgerEntry(app.state, 'upgrade', 'Shoe Electricity', `${daysPassed}d power`, -elecDue);
+          S.addLedgerEntry(app.state, 'upgrade', 'Shoe Electricity', `Auto-paid ${monthsDue}mo`, -elecDue);
         } else {
           f.powerOn = false;
-          f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + daysPassed);
+          f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + monthsDue);
           f.owedElec = C.roundMoney((f.owedElec || 0) + elecDue);
           if (f.unpaidElecDays >= MAX_UNPAID_ELEC_DAYS) {
             f.sealed = true;
-            U.showToast('Shoe Factory Sealed!', `Unpaid electricity ${MAX_UNPAID_ELEC_DAYS} days`, 'error');
+            U.showToast('Shoe Factory Sealed!', `Unpaid electricity ${MAX_UNPAID_ELEC_DAYS} months`, 'error');
           } else {
-            U.showToast('Shoe Power Cut!', `Unpaid electricity (${f.unpaidElecDays}/${MAX_UNPAID_ELEC_DAYS}d)`, 'warning');
+            U.showToast('Shoe Power Cut!', f.autoPayElec === false ? 'Auto-Pay is OFF — pay monthly bill' : 'Insufficient cash for bill', 'warning');
           }
         }
         changed = true;
       }
+    }
 
+    // 3. Daily reset + daily salaries (10 real min = 1 game day)
+    if (clock.day > f.lastDailyDay) {
+      const daysPassed = Math.min(3, clock.day - f.lastDailyDay);
+      f.lastDailyDay = clock.day;
+      f.dailyRevenue = 0;
+      f.dailyExpenses = 0;
+      const r0 = getRates(f);
+      const salDue = r0.dailySalary * daysPassed;
       if (salDue > 0) {
         const paidSal = Math.min(app.state.cash, salDue);
         if (paidSal > 0) {
@@ -495,14 +545,15 @@
       U.showToast('No Space', 'Rent or buy space first', 'warning');
       return;
     }
-    if (getTotalMachines(f) >= space.maxMachines) {
-      U.showToast('Space Full', `Max ${space.maxMachines} machines`, 'warning');
+    const def = MACHINES[machineId];
+    const usedUnits = getUsedSpaceUnits(f);
+    if (usedUnits + def.size > space.maxMachines) {
+      U.showToast('Space Full', `${def.name} needs ${def.size} units (${space.maxMachines - usedUnits} free)`, 'warning');
       return;
     }
     const owned = f.machines[machineId] || 0;
     const cost = getMachineCost(machineId, owned);
-    const def = MACHINES[machineId];
-    if (!spend(app.state, f, cost, `Buy ${def.name}`, `#${owned + 1}`)) return;
+    if (!spend(app.state, f, cost, `Buy ${def.name}`, `Size ${def.size} unit${def.size > 1 ? 's' : ''}`)) return;
     f.machines[machineId] = owned + 1;
     U.playSound('success');
     U.showToast('Machine Added', `${def.name} #${owned + 1}`, 'success');
@@ -662,10 +713,16 @@
             <strong style="font-size:16px;">Shoe Making Company</strong>
             <span class="tag ${f.sealed ? 'tag-red' : r.isRunning ? 'tag-green' : 'tag-amber'}">${f.sealed ? 'Sealed' : r.isRunning ? r.stageInfo.stage : 'Idle'}</span>
           </div>
-          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
-            <input type="checkbox" id="shoe-autosell" ${f.autoSell ? 'checked' : ''} />
-            Auto-Sell
-          </label>
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="shoe-autosell" ${f.autoSell ? 'checked' : ''} />
+              Auto-Sell
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="shoe-autopay-elec" ${f.autoPayElec !== false ? 'checked' : ''} />
+              Auto-Pay Bill
+            </label>
+          </div>
         </div>
 
         ${powerBanner}
@@ -695,6 +752,11 @@
           </div>
         </div>
 
+        ${(f.spaceTier > 0 || r.totalMachines > 0) ? `
+          <button type="button" class="btn btn-danger btn-sm" id="shoe-close-btn">
+            Close &amp; Sell All (${U.formatMoney(getResaleValue(f))})
+          </button>
+        ` : ''}
         ${f.shoeStock > 0 ? `
           <button type="button" class="btn btn-primary btn-sm" id="shoe-sell-btn">
             Sell ${f.shoeStock} pairs · ${U.formatMoney(f.shoeValue)}
@@ -758,23 +820,25 @@
   }
 
   function renderMachines(state, f, r) {
-    const maxM = r.space ? r.space.maxMachines : 0;
+    const maxUnits = r.space ? r.space.maxMachines : 0;
+    const usedUnits = getUsedSpaceUnits(f);
     const cards = MACHINE_ORDER.map((id) => {
       const m = MACHINES[id];
       const owned = f.machines[id] || 0;
       const cost = getMachineCost(id, owned);
-      const canBuy = r.space && r.totalMachines < maxM && state.cash >= cost;
+      const fits = usedUnits + m.size <= maxUnits;
+      const canBuy = r.space && fits && state.cash >= cost;
       return `
         <div class="card stack-md" style="padding:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <div>
               <strong>${m.name}</strong>
-              <div style="font-size:12px;color:var(--text-secondary);">${m.desc}</div>
+              <div style="font-size:12px;color:var(--text-secondary);">${m.desc} · Size: ${m.size} unit${m.size > 1 ? 's' : ''}</div>
             </div>
             <span class="tag tag-blue tabular">×${owned}</span>
           </div>
           <button type="button" class="btn btn-primary btn-sm" data-shoe-machine="${id}" ${canBuy ? '' : 'disabled'}>
-            Buy · ${U.formatMoney(cost)}
+            ${!r.space ? 'Rent/Buy Space First' : !fits ? `Need ${m.size} free units` : `Buy · ${U.formatMoney(cost)}`}
           </button>
         </div>
       `;
@@ -783,8 +847,8 @@
     return `
       <div class="stack-md">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <span class="tag tag-muted tabular">Machines: ${r.totalMachines} / ${maxM}</span>
-          <span class="tag tag-amber tabular">Power: ${U.formatMoney(r.dailyElectricity)}/day</span>
+          <span class="tag tag-muted tabular">Space Used: ${usedUnits} / ${maxUnits} units</span>
+          <span class="tag tag-amber tabular">Power: ${U.formatMoney(r.dailyElectricity)}/mo</span>
         </div>
         <div class="grid-2">${cards}</div>
       </div>
@@ -979,6 +1043,19 @@
       f.autoSell = auto.checked;
       S.saveState(app.state);
     });
+    const autoPay = container.querySelector('#shoe-autopay-elec');
+    if (autoPay) autoPay.addEventListener('change', () => {
+      const f = ensureShoe(app.state);
+      f.autoPayElec = autoPay.checked;
+      S.saveState(app.state);
+    });
+    const closeBtn = container.querySelector('#shoe-close-btn');
+    if (closeBtn) closeBtn.addEventListener('click', () => {
+      const f = ensureShoe(app.state);
+      if (window.confirm(`Close Shoe Company and sell all assets for ${U.formatMoney(getResaleValue(f))}?`)) {
+        liquidateShoe(app, false);
+      }
+    });
     const sellBtn = container.querySelector('#shoe-sell-btn');
     if (sellBtn) sellBtn.addEventListener('click', () => sellStock(app));
 
@@ -1034,6 +1111,9 @@
     getMachineCost,
     getEmployeeHireCost,
     getDailyElectricityCost,
+    getUsedSpaceUnits,
+    getResaleValue,
+    liquidateShoe,
     getSkillTrainSec,
     getRates,
     assignEmployeeToMachine,

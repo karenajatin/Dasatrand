@@ -161,6 +161,10 @@
       s.shoeFactory = raw.shoeFactory;
     }
 
+    if (Array.isArray(raw.loans)) {
+      s.loans = raw.loans;
+    }
+
     if (raw.settings && typeof raw.settings === 'object') {
       s.settings = {
         soundEnabled: raw.settings.soundEnabled !== false,
