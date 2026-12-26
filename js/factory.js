@@ -113,8 +113,9 @@
     return Math.round(def.baseCost * Math.pow(def.growth, Math.max(0, owned || 0)));
   }
 
-  function getTailorHireCost(count) {
-    return Math.round(TAILOR_BASE_COST * Math.pow(TAILOR_COST_GROWTH, Math.max(0, count || 0)));
+  function getTailorHireCost() {
+    // Flat hiring cost — stays the same for every tailor
+    return TAILOR_BASE_COST;
   }
 
   function getSkillTrainCost(currentLv) {
@@ -122,7 +123,16 @@
   }
 
   function getSkillTrainSec(currentLv) {
-    return 6 + Math.max(0, (currentLv || 1) - 1) * 4;
+    // Doubles every skill level: 6s, 12s, 24s, 48s, 96s, ...
+    return 6 * Math.pow(2, Math.max(0, (currentLv || 1) - 1));
+  }
+
+  function formatTrainTime(totalSec) {
+    const s = Math.max(0, Math.round(totalSec || 0));
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
   }
 
   function getRates(f) {
@@ -349,10 +359,10 @@
     if (lv >= MAX_SKILL_LEVEL) return;
     const cost = getSkillTrainCost(lv);
     const sec = getSkillTrainSec(lv);
-    if (!spend(app.state, f, cost, `Train: ${t.name}`, `${skill} Lv ${lv + 1} (${sec}s)`)) return;
+    if (!spend(app.state, f, cost, `Train: ${t.name}`, `${skill} Lv ${lv + 1} (${formatTrainTime(sec)})`)) return;
     t.training = { skill, endsAt: Date.now() + sec * 1000 };
     U.playSound('click');
-    U.showToast('Training Started', `${t.name} · ${sec}s`, 'info');
+    U.showToast('Training Started', `${t.name} · ${formatTrainTime(sec)}`, 'info');
     app.onStateChanged();
   }
 
@@ -541,20 +551,22 @@
       : f.tailors.map((t) => {
           const spCost = getSkillTrainCost(t.speedLv);
           const qCost = getSkillTrainCost(t.qualityLv);
+          const spSec = getSkillTrainSec(t.speedLv);
+          const qSec = getSkillTrainSec(t.qualityLv);
           const busy = Boolean(t.training);
           const leftSec = busy ? Math.max(1, Math.ceil((t.training.endsAt - now) / 1000)) : 0;
           return `
             <div class="card stack-md" style="padding:14px;">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong>${U.escapeHtml(t.name)}</strong>
-                ${busy ? `<span class="tag tag-amber tabular">Training ${leftSec}s</span>` : `<span class="tag tag-green">Active</span>`}
+                ${busy ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)}</span>` : `<span class="tag tag-green">Active</span>`}
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:speed" ${busy || t.speedLv >= MAX_SKILL_LEVEL || state.cash < spCost ? 'disabled' : ''} style="flex:1;">
-                  Speed Lv ${t.speedLv} → ${t.speedLv < MAX_SKILL_LEVEL ? U.formatMoney(spCost) : 'MAX'}
+                  Speed Lv ${t.speedLv} → ${t.speedLv < MAX_SKILL_LEVEL ? `${U.formatMoney(spCost)} · ${formatTrainTime(spSec)}` : 'MAX'}
                 </button>
                 <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:quality" ${busy || t.qualityLv >= MAX_SKILL_LEVEL || state.cash < qCost ? 'disabled' : ''} style="flex:1;">
-                  Quality Lv ${t.qualityLv} → ${t.qualityLv < MAX_SKILL_LEVEL ? U.formatMoney(qCost) : 'MAX'}
+                  Quality Lv ${t.qualityLv} → ${t.qualityLv < MAX_SKILL_LEVEL ? `${U.formatMoney(qCost)} · ${formatTrainTime(qSec)}` : 'MAX'}
                 </button>
               </div>
             </div>
