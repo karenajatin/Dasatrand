@@ -200,7 +200,7 @@
 
     container.innerHTML = `
       <div class="stack-lg">
-        <!-- Redesigned Animated Cash Balance Card -->
+        <!-- Redesigned Animated Cash Balance Card (with Integrated Animated Level Strip) -->
         <div class="cash-hero-card">
           <div class="cash-hero-sheen" aria-hidden="true"></div>
           <div class="cash-hero-top">
@@ -211,6 +211,23 @@
             <span class="cash-chip-icon" aria-hidden="true">${U.icon('wallet')}</span>
           </div>
           <div class="cash-hero-amount tabular">${U.formatMoney(state.cash)}</div>
+
+          <div class="cash-level-strip">
+            <div class="cash-level-ring">
+              ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
+            </div>
+            <div class="cash-level-info">
+              <div class="cash-level-head">
+                <strong>Level ${lvInfo.level}</strong>
+                <span class="tag tag-green tabular cash-auto-tag">Auto · 2×</span>
+              </div>
+              <div class="cash-level-meta tabular">Need <strong>${U.formatMoney(lvInfo.remaining)}</strong> · ${U.formatMoney(state.lifetimeEarnings)} / ${U.formatMoney(lvInfo.nextThreshold)}</div>
+              <div class="cash-level-bar">
+                <div class="cash-level-bar-fill" style="width:${lvInfo.progressPct}%"></div>
+              </div>
+            </div>
+          </div>
+
           <div class="cash-hero-foot">
             <div class="cash-stat-chip">
               <span class="cash-stat-lbl">Total Earned</span>
@@ -232,34 +249,6 @@
           <button type="button" class="btn btn-secondary btn-lg dash-action-btn" data-goto="upgrades">
             ${U.icon('upgrades')} Upgrades${affordableUpgrades > 0 ? ` (${affordableUpgrades})` : ''}
           </button>
-        </div>
-
-        <!-- Restored Comfortable Level Card -->
-        <div class="hero-goal-panel level-card-standalone">
-          ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
-          <div class="hero-goal-copy">
-            <h3>Level ${lvInfo.level}</h3>
-            <p>Need <strong>${U.formatMoney(lvInfo.remaining)}</strong></p>
-            <p class="tabular text-muted" style="font-size:12.5px;margin-top:2px;">${U.formatMoney(state.lifetimeEarnings)} / ${U.formatMoney(lvInfo.nextThreshold)}</p>
-            <div style="margin-top:8px;">
-              <span class="tag tag-green tabular">Auto · 2×</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Clean 2-Card Summary Row -->
-        <div class="grid-2">
-          <div class="kpi-card" style="--kpi-accent: var(--green-400)">
-            <div class="kpi-top"><span class="kpi-label">Task Income</span><span class="kpi-icon">${U.icon('dollar')}</span></div>
-            <div class="kpi-value tabular">${U.formatMoney(state.taskIncome)}</div>
-            <div class="kpi-meta">${totalTasks} done</div>
-          </div>
-
-          <div class="kpi-card" style="--kpi-accent: var(--blue-400)">
-            <div class="kpi-top"><span class="kpi-label">Current Level</span><span class="kpi-icon">${U.icon('award')}</span></div>
-            <div class="kpi-value tabular">Lv ${lvInfo.level}</div>
-            <div class="kpi-meta tabular">${U.formatMoney(state.lifetimeEarnings)} / ${U.formatMoney(lvInfo.nextThreshold)}</div>
-          </div>
         </div>
 
         <!-- Growth & Breakdown -->

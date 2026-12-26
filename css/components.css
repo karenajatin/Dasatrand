@@ -143,6 +143,79 @@
   background: rgba(148, 163, 184, 0.2);
 }
 
+/* Integrated Animated Level Strip inside Cash Card */
+.cash-level-strip {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  background: rgba(6, 12, 22, 0.56);
+  border: 1px solid rgba(52, 211, 153, 0.24);
+}
+.cash-level-ring .ring-gauge {
+  width: 58px;
+  height: 58px;
+}
+.cash-level-ring .ring-gauge-pct {
+  font-size: 13.5px;
+}
+.cash-level-ring .ring-gauge-sub {
+  font-size: 9px;
+}
+.cash-level-ring circle:last-of-type {
+  transition: stroke-dasharray 500ms var(--ease);
+}
+.cash-level-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cash-level-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cash-level-head strong {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+.cash-auto-tag {
+  padding: 2px 8px;
+  font-size: 10.5px;
+}
+.cash-level-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cash-level-meta strong {
+  color: var(--green-300);
+}
+.cash-level-bar {
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+.cash-level-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, #059669, #34d399, #6ee7b7, #34d399);
+  background-size: 200% 100%;
+  animation: shimmer 3.2s linear infinite;
+  transition: width 480ms var(--ease);
+}
+
 /* Separate Action Buttons Row Below Cash Card */
 .dash-action-row {
   display: grid;
