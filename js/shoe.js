@@ -33,10 +33,12 @@
 
   const SPACE_TIERS = SPACE_NAMES.map((name, i) => {
     const tier = i + 1;
-    const buyCost = Math.round(5000 * Math.pow(1.25, i));
-    const rentPerPeriod = Math.round(buyCost * 0.25); // per 6 months (180 days)
     const maxMachines = Math.min(100, 4 + i * 3);
     const maxEmployees = Math.min(60, 2 + i * 2);
+    // Price scales fairly with actual capacity (T1 = $5,000 for 4 units, gentle bulk discount on bigger spaces)
+    const costPerUnit = Math.max(750, Math.round(1250 * Math.pow(0.97, i)));
+    const buyCost = Math.round(maxMachines * costPerUnit);
+    const rentPerPeriod = Math.round(buyCost * 0.25); // per 6 months (180 days)
     return { tier, name, buyCost, rentPerPeriod, maxMachines, maxEmployees };
   });
 
