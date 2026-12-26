@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DASATREND — Business Empire Simulation</title>
+  <meta name="description" content="Start from $0, complete interactive tasks, upgrade earning departments, and build your digital business empire." />
+  <link rel="stylesheet" href="css/theme.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Sidebar Navigation -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#dtLogoGrad)" />
+            <path d="M9 21L14 15.5L18 18.5L23.5 11" stroke="#04130d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M19.5 11H23.5V15" stroke="#04130d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <defs>
+              <linearGradient id="dtLogoGrad" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#34d399" />
+                <stop offset="1" stop-color="#059669" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">DASATREND</span>
+          <span class="brand-subtitle">Empire Console v1.0</span>
+        </div>
+        <button id="sidebar-close-btn" class="icon-btn sidebar-close" type="button" aria-label="Close menu"></button>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <div class="nav-group-label">Operations</div>
+        <button class="nav-item active" data-view="dashboard" type="button">
+          <span class="nav-icon" data-icon="dashboard"></span>
+          <span class="nav-label">Dashboard</span>
+        </button>
+        <button class="nav-item" data-view="tasks" type="button">
+          <span class="nav-icon" data-icon="tasks"></span>
+          <span class="nav-label">Task Center</span>
+          <span class="nav-badge badge-neutral" id="nav-badge-tasks">4</span>
+        </button>
+        <button class="nav-item" data-view="upgrades" type="button">
+          <span class="nav-icon" data-icon="upgrades"></span>
+          <span class="nav-label">Upgrades</span>
+          <span class="nav-badge badge-success hidden" id="nav-badge-upgrades">0</span>
+        </button>
+
+        <div class="nav-group-label">System</div>
+        <button class="nav-item" data-view="stats" type="button">
+          <span class="nav-icon" data-icon="stats"></span>
+          <span class="nav-label">Statistics</span>
+        </button>
+        <button class="nav-item" data-view="settings" type="button">
+          <span class="nav-icon" data-icon="settings"></span>
+          <span class="nav-label">Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="save-indicator" id="save-indicator">
+          <span class="save-dot"></span>
+          <span id="save-indicator-text">Auto-save ready</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-column">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menu-toggle-btn" class="icon-btn menu-toggle" type="button" aria-label="Open menu"></button>
+          <div class="page-heading">
+            <h1 id="page-title">Dashboard</h1>
+            <p id="page-subtitle">Cash &amp; Level</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button id="header-undo-btn" class="btn btn-sm btn-secondary hidden" type="button" title="Undo last upgrade"></button>
+          <div class="topbar-pill cash-pill" id="header-cash-pill" title="Available cash balance">
+            <span class="pill-icon" data-icon="wallet"></span>
+            <span class="pill-meta">Cash</span>
+            <strong class="tabular" id="header-cash">$0.00</strong>
+          </div>
+        </div>
+      </header>
+
+      <!-- Active View Content -->
+      <main class="main-content" id="main-content">
+        <section class="view active" id="view-dashboard" data-view="dashboard"></section>
+        <section class="view" id="view-tasks" data-view="tasks"></section>
+        <section class="view" id="view-upgrades" data-view="upgrades"></section>
+        <section class="view" id="view-stats" data-view="stats"></section>
+        <section class="view" id="view-settings" data-view="settings"></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toasts & Modals -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+  <div id="modal-root"></div>
+
+  <!-- Scripts (loaded in dependency order; works on both file:// and HTTP) -->
+  <script src="js/config.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/tasks.js"></script>
+  <script src="js/upgrades.js"></script>
+  <script src="js/dashboard.js"></script>
+  <script src="js/stats.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

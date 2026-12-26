@@ -1,0 +1,163 @@
+/* ==========================================================================
+   DASATREND — Design Tokens & Theme (High-Contrast Fintech Dark Mode)
+   ========================================================================== */
+
+:root {
+  /* Rich Obsidian & Deep Slate Navy Surfaces */
+  --bg-base: #060912;
+  --bg-sidebar: #090e1a;
+  --bg-topbar: rgba(9, 14, 26, 0.84);
+  --bg-surface: #0e1628;
+  --bg-surface-2: #141f36;
+  --bg-surface-3: #1b2a47;
+  --bg-input: #070c17;
+
+  /* Crisp Layered Borders & Top Highlight Sheen */
+  --border-subtle: rgba(148, 163, 184, 0.13);
+  --border-default: rgba(148, 163, 184, 0.22);
+  --border-strong: rgba(148, 163, 184, 0.36);
+  --sheen-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  /* High-Contrast Accessible Typography Colors */
+  --text-primary: #f8fafc;
+  --text-secondary: #b6c5da;
+  --text-muted: #8496b0;
+
+  /* Accents — Electric Emerald Money Green */
+  --green-300: #6ee7b7;
+  --green-400: #34d399;
+  --green-500: #10b981;
+  --green-600: #059669;
+  --green-soft: rgba(16, 185, 129, 0.15);
+  --green-glow: rgba(16, 185, 129, 0.30);
+
+  /* Semantic Supporting Accents */
+  --blue-400: #38bdf8;
+  --blue-soft: rgba(56, 189, 248, 0.15);
+  --purple-400: #a78bfa;
+  --purple-soft: rgba(167, 139, 250, 0.15);
+  --amber-400: #fbbf24;
+  --amber-500: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --red-400: #fb7185;
+  --red-500: #f43f5e;
+  --red-soft: rgba(244, 63, 94, 0.15);
+
+  /* Typography Scale */
+  --font-sans: 'Segoe UI Variable', 'Segoe UI', 'Inter', system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Layout Metrics */
+  --sidebar-width: 256px;
+  --topbar-height: 68px;
+
+  /* Radii & Elevation */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.62);
+  --shadow-green: 0 0 0 1px rgba(16, 185, 129, 0.32), 0 10px 28px rgba(16, 185, 129, 0.16);
+
+  /* Motion */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 150ms;
+  --t-med: 250ms;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(ellipse 75% 45% at 78% -8%, rgba(16, 185, 129, 0.14), transparent 58%),
+    radial-gradient(ellipse 55% 42% at 6% 102%, rgba(56, 189, 248, 0.10), transparent 58%),
+    radial-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 26px 26px;
+  background-attachment: fixed;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body.reduce-motion *,
+body.reduce-motion *::before,
+body.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+h1, h2, h3, h4, p { margin: 0; }
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+
+.tabular { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); }
+.hidden { display: none !important; }
+
+.icon {
+  width: 18px;
+  height: 18px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.text-green { color: var(--green-400) !important; }
+.text-red { color: var(--red-400) !important; }
+.text-amber { color: var(--amber-400) !important; }
+.text-blue { color: var(--blue-400) !important; }
+.text-purple { color: var(--purple-400) !important; }
+.text-secondary { color: var(--text-secondary) !important; }
+.text-muted { color: var(--text-muted) !important; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: var(--radius-full); }
+::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.36); }
+
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes floatUp {
+  0% { opacity: 0; transform: translate(-50%, 6px) scale(0.92); }
+  18% { opacity: 1; transform: translate(-50%, -10px) scale(1.04); }
+  100% { opacity: 0; transform: translate(-50%, -36px) scale(0.96); }
+}
+
+@keyframes pulseSoft {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.9); }
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-6px); }
+  48% { transform: translateX(6px); }
+  74% { transform: translateX(-4px); }
+}
+
+.shake { animation: shake 280ms var(--ease); }
+
+:focus-visible {
+  outline: 2px solid var(--green-400);
+  outline-offset: 2px;
+}
