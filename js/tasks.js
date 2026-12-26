@@ -15,7 +15,7 @@
     'Every great digital business begins with one small step and steady daily effort. Start with simple tasks, save your earnings wisely, and invest in better tools to grow faster.',
     'Smart founders track revenue, control expenses, and focus on real customer value. When your shop stays stocked with fairly priced goods, steady orders will flow in every minute.',
     'Online commerce rewards consistency and clear planning. Test different selling prices, study product demand closely, and upgrade your growth marketing to turn a tiny store into a thriving brand.',
-    'Building wealth takes patience, focus, and smart reinvestment. Complete tasks accurately to protect your streak bonus, unlock new departments early, and reinvest profits into higher margin products.',
+    'Building wealth takes patience, focus, and smart reinvestment. Complete tasks accurately, unlock new departments early, and reinvest profits into higher margin products.',
     'A strong store runs smoothly even while you focus on strategy. Optimize your checkout flow, negotiate better supplier costs, and expand inventory so every customer finds something worth buying.',
     'Great products solve everyday problems quickly and reliably. Listen to what sells fastest, keep popular items well stocked, and never price above the value your customers actually receive.',
     'Success rarely happens overnight, yet small gains compound rapidly over time. Each task you finish adds capital, every upgrade boosts your speed, and every profitable sale moves you forward.',
@@ -44,17 +44,8 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   }
 
-  function getStreakMultiplier(streak) {
-    // Modest fair bonus: +5% per 3 consecutive completions, capped at +25%
-    const tiers = Math.min(5, Math.floor((streak || 0) / 3));
-    return 1 + tiers * 0.05;
-  }
-
   function calculatePayout(state, taskId) {
-    const base = C.getTaskReward(taskId, state.taskUpgrades[taskId] || 0);
-    const stat = state.taskStats[taskId];
-    const mult = getStreakMultiplier(stat ? stat.streak : 0);
-    return C.roundMoney(base * mult);
+    return C.getTaskReward(taskId, state.taskUpgrades[taskId] || 0);
   }
 
   function clearTimers() {
@@ -298,7 +289,7 @@
       state,
       'task',
       'Word Typing (Missed)',
-      `Expected "${targetWord}", typed "${typedWord || '—'}" ($0.00)`,
+      `Expected "${targetWord}", typed "${typedWord || '—'}" ($0)`,
       0
     );
     U.playSound('error');
@@ -310,8 +301,6 @@
     const state = app.state;
     const stat = state.taskStats.puzzle;
     const payout = calculatePayout(state, 'puzzle');
-    const baseReward = C.getTaskReward('puzzle', state.taskUpgrades.puzzle || 0);
-    const hasStreakBonus = payout > baseReward;
 
     stat.attempts += 1;
     stat.completed += 1;
@@ -335,7 +324,7 @@
       state,
       'task',
       'Word Typing',
-      `Typed "${completedWord}"${hasStreakBonus ? ' (incl. streak bonus)' : ''}`,
+      `Typed "${completedWord}"`,
       payout
     );
     S.recordHistorySnapshot(state, false);
@@ -344,7 +333,7 @@
     U.showCashFloat(payout);
 
     app.onStateChanged({ skipViewRender: true });
-    return { payout, hasStreakBonus };
+    return { payout };
   }
 
   // ---- Shared Reward & Failure Recording ----
@@ -357,8 +346,6 @@
 
     const stat = state.taskStats[taskId];
     const payout = calculatePayout(state, taskId);
-    const baseReward = C.getTaskReward(taskId, state.taskUpgrades[taskId] || 0);
-    const hasStreakBonus = payout > baseReward;
 
     stat.attempts += 1;
     stat.completed += 1;
@@ -376,21 +363,20 @@
     }
 
     const def = C.TASK_DEPARTMENTS[taskId];
-    const bonusNote = hasStreakBonus ? ` (incl. streak bonus)` : '';
-    S.addLedgerEntry(state, 'task', def.name, `${detail || 'Task completed'}${bonusNote}`, payout);
+    S.addLedgerEntry(state, 'task', def.name, detail || 'Task completed', payout);
     S.recordHistorySnapshot(state, false);
 
     U.playSound('success');
     U.showCashFloat(payout);
     U.showToast(
       `+${U.formatMoney(payout)} Earned!`,
-      `${def.name} completed${stat.streak >= 3 ? ` · ${stat.streak} streak!` : ''}`,
+      `${def.name} completed`,
       'success'
     );
 
     feedback = {
       type: 'success',
-      text: `Correct! Earned ${U.formatMoney(payout)}${hasStreakBonus ? ' (includes streak bonus!)' : ''}. Next challenge loading...`
+      text: `Correct! Earned ${U.formatMoney(payout)}. Next challenge loading...`
     };
 
     app.onStateChanged({ skipViewRender: true });
@@ -478,7 +464,6 @@
     const stat = state.taskStats[activeTask];
     const baseReward = C.getTaskReward(activeTask, lv);
     const nextPayout = calculatePayout(state, activeTask);
-    const streakBonusPct = Math.round((getStreakMultiplier(stat.streak) - 1) * 100);
 
     let bodyHtml = '';
     if (activeTask === 'captcha') bodyHtml = renderCaptchaBody(rounds.captcha);
@@ -523,7 +508,7 @@
           </div>
 
           <div class="arena-meta">
-            <span class="tag tag-green tabular" id="arena-payout">${U.icon('dollar')} Payout: ${U.formatMoney(nextPayout)}${streakBonusPct > 0 ? ` (+${streakBonusPct}%)` : ''}</span>
+            <span class="tag tag-green tabular" id="arena-payout">${U.icon('dollar')} Payout: ${U.formatMoney(nextPayout)}</span>
             <span class="tag tag-blue tabular" id="arena-streak">${U.icon('flame')} Streak: ${stat.streak} (Best ${stat.bestStreak})</span>
             <span class="tag tag-muted tabular">Base: ${U.formatMoney(baseReward)}</span>
             <span class="tag tag-muted tabular" id="arena-earned">Earned: ${U.formatMoney(stat.earned)}</span>
@@ -943,9 +928,8 @@
 
         const stat = app.state.taskStats.puzzle;
         const nextPayout = calculatePayout(app.state, 'puzzle');
-        const streakPct = Math.round((getStreakMultiplier(stat.streak) - 1) * 100);
         const payoutTag = document.getElementById('arena-payout');
-        if (payoutTag) payoutTag.innerHTML = `${U.icon('dollar')} Payout: ${U.formatMoney(nextPayout)}${streakPct > 0 ? ` (+${streakPct}%)` : ''}`;
+        if (payoutTag) payoutTag.innerHTML = `${U.icon('dollar')} Payout: ${U.formatMoney(nextPayout)}`;
         const streakTag = document.getElementById('arena-streak');
         if (streakTag) streakTag.innerHTML = `${U.icon('flame')} Streak: ${stat.streak} (Best ${stat.bestStreak})`;
         const earnedTag = document.getElementById('arena-earned');
@@ -999,14 +983,14 @@
           }
 
           if (submittedWord === targetWord) {
-            const { payout, hasStreakBonus } = awardTypedWord(app, targetWord);
+            const { payout } = awardTypedWord(app, targetWord);
             round.statuses[round.wordIndex] = 'correct';
-            statusMsg = `✓ "${targetWord}" +${U.formatMoney(payout)}${hasStreakBonus ? ' (streak bonus)' : ''}`;
+            statusMsg = `✓ "${targetWord}" +${U.formatMoney(payout)}`;
             statusErr = false;
           } else {
             recordWrongTypedWord(app, targetWord, submittedWord);
             round.statuses[round.wordIndex] = 'wrong';
-            statusMsg = `✕ "${submittedWord}" skipped (expected exact "${targetWord}") — $0.00`;
+            statusMsg = `✕ "${submittedWord}" skipped (expected exact "${targetWord}") — $0`;
             statusErr = true;
           }
 

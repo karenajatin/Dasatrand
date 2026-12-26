@@ -187,7 +187,7 @@
         onConfirm: () => {
           S.clearSavedState();
           app.replaceState(S.createDefaultState());
-          U.showToast('Game Reset', 'Fresh start! Balance is $0.00.', 'info');
+          U.showToast('Game Reset', 'Fresh start! Balance is $0.', 'info');
           app.navigate('dashboard');
         }
       });
