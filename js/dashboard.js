@@ -210,20 +210,17 @@
             </span>
             <span class="cash-chip-icon" aria-hidden="true">${U.icon('wallet')}</span>
           </div>
-          <div class="cash-hero-amount tabular">${U.formatMoney(state.cash)}</div>
-
-          <div class="cash-level-strip">
-            <div class="cash-level-ring">
-              ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
+          <div class="cash-hero-mid">
+            <div class="cash-hero-left">
+              <div class="cash-hero-amount tabular">${U.formatMoney(state.cash)}</div>
             </div>
-            <div class="cash-level-info">
-              <div class="cash-level-head">
-                <strong>Level ${lvInfo.level}</strong>
-                <span class="tag tag-green tabular cash-auto-tag">Auto · 2×</span>
+            <div class="cash-level-side">
+              <div class="cash-level-ring">
+                ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
               </div>
-              <div class="cash-level-meta tabular">Need <strong>${U.formatMoney(lvInfo.remaining)}</strong> · ${U.formatMoney(state.lifetimeEarnings)} / ${U.formatMoney(lvInfo.nextThreshold)}</div>
-              <div class="cash-level-bar">
-                <div class="cash-level-bar-fill" style="width:${lvInfo.progressPct}%"></div>
+              <div class="cash-level-side-meta tabular">
+                <span class="cash-need-lbl">Need <strong>${U.formatMoney(lvInfo.remaining)}</strong></span>
+                <span class="cash-ratio-lbl">${U.formatCompactMoney(state.lifetimeEarnings)} / ${U.formatCompactMoney(lvInfo.nextThreshold)}</span>
               </div>
             </div>
           </div>
