@@ -776,11 +776,6 @@
           </div>
         </div>
 
-        ${(f.spaceTier > 0 || r.totalMachines > 0) ? `
-          <button type="button" class="btn btn-danger btn-sm" id="shoe-close-btn">
-            Close &amp; Sell All (${U.formatMoney(getResaleValue(f))})
-          </button>
-        ` : ''}
         ${f.shoeStock > 0 ? `
           <button type="button" class="btn btn-primary btn-sm" id="shoe-sell-btn">
             Sell ${f.shoeStock} pairs · ${U.formatMoney(f.shoeValue)}
@@ -1032,6 +1027,19 @@
     else if (activeTab === 'materials') body = renderMaterials(app.state, f);
     else if (activeTab === 'employees') body = renderEmployees(app.state, f, r);
 
+    const hasAssets = f.spaceTier > 0 || r.totalMachines > 0 || getResaleValue(f) > 0;
+    const closeCardHtml = hasAssets ? `
+      <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:rgba(244,63,94,0.45);margin-top:8px;">
+        <div>
+          <strong style="font-size:14px;color:#fda4af;">Close Shoe Company</strong>
+          <div class="text-muted" style="font-size:12px;">Sells all bought land/space (60%), all machines (60%), all raw materials (70%) &amp; stock (100%)</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" id="shoe-close-btn">
+          Close &amp; Sell All (${U.formatMoney(getResaleValue(f))})
+        </button>
+      </div>
+    ` : '';
+
     return `
       <div class="stack-md">
         ${renderHeaderSummary(f, r)}
@@ -1039,6 +1047,7 @@
           ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
         </div>
         ${body}
+        ${closeCardHtml}
       </div>
     `;
   }

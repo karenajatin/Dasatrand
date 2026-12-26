@@ -710,11 +710,6 @@
               <button type="button" class="btn btn-sm btn-primary" id="fac-sell-btn" ${f.clothStock > 0 ? '' : 'disabled'}>
                 Sell ${f.clothStock || 0} (${U.formatMoney(f.clothValue || 0)})
               </button>
-              ${(f.spaceTier > 0 || r.totalMachines > 0) ? `
-                <button type="button" class="btn btn-sm btn-danger" id="fac-close-btn">
-                  Close &amp; Sell All (${U.formatMoney(getResaleValue(f))})
-                </button>
-              ` : ''}
             </div>
           </div>
         </div>
@@ -985,10 +980,24 @@
     else if (activeTab === 'tailors') body = renderTailors(app.state, f, r);
     else if (activeTab === 'materials') body = renderMaterials(app.state, f);
 
+    const hasAssets = f.spaceTier > 0 || r.totalMachines > 0 || getResaleValue(f) > 0;
+    const closeCardHtml = hasAssets ? `
+      <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:rgba(244,63,94,0.45);margin-top:8px;">
+        <div>
+          <strong style="font-size:14px;color:#fda4af;">Close Cloth Factory</strong>
+          <div class="text-muted" style="font-size:12px;">Sells all bought land/space (60%), all machines (60%), all raw materials (70%) &amp; stock (100%)</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" id="fac-close-btn">
+          Close &amp; Sell All (${U.formatMoney(getResaleValue(f))})
+        </button>
+      </div>
+    ` : '';
+
     container.innerHTML = `
       <div class="stack-md">
         <div class="tabs">${tabs}</div>
         ${body}
+        ${closeCardHtml}
       </div>
     `;
 
