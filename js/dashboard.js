@@ -219,8 +219,10 @@
                 ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
               </div>
               <div class="cash-level-side-meta tabular">
+                <span class="cash-lv-title">Level ${lvInfo.level}</span>
                 <span class="cash-need-lbl">Need <strong>${U.formatMoney(lvInfo.remaining)}</strong></span>
                 <span class="cash-ratio-lbl">${U.formatCompactMoney(state.lifetimeEarnings)} / ${U.formatCompactMoney(lvInfo.nextThreshold)}</span>
+                <div class="cash-side-bar"><div class="cash-level-bar-fill" style="width:${lvInfo.progressPct}%"></div></div>
               </div>
             </div>
           </div>
