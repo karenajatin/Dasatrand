@@ -542,8 +542,9 @@
     }
     slot.assignedTailorId = tailor.id;
     tailor.assignedMachineId = slot.id;
+    const mDef = MACHINES[slot.type];
     U.playSound('click');
-    U.showToast('Assigned', `${tailor.name} → Machine #${slot.num}`, 'success');
+    U.showToast('Assigned', `${tailor.name} → ${mDef ? mDef.name : slot.type}`, 'success');
     app.onStateChanged();
   }
 
@@ -674,7 +675,7 @@
         <div class="card" style="padding:13px;border-color:${isCurrent ? 'rgba(52,211,153,0.45)' : 'var(--border-subtle)'};">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <strong>T${t.tier} · ${t.name}</strong>
-            ${isCurrent ? `<span class="tag tag-green">${f.spaceMode === 'buy' ? 'Owned' : 'Rented'}</span>` : `<span class="tag tag-muted">${t.maxMachines}M / ${t.maxTailors}T</span>`}
+            ${isCurrent ? `<span class="tag tag-green">${f.spaceMode === 'buy' ? 'Owned' : 'Rented'}</span>` : `<span class="tag tag-muted">${t.maxMachines} Machines · ${t.maxTailors} Tailors</span>`}
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-sm btn-secondary" data-space="${t.tier}:rent" ${isOwned || (isCurrent && f.spaceMode === 'rent') || state.cash < t.rentPerPeriod ? 'disabled' : ''}>
@@ -821,24 +822,26 @@
             ? `<button type="button" class="btn btn-sm btn-secondary" data-unassign-slot="${slot.id}">Remove Tailor</button>`
             : idleTailors.length > 0
               ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <select class="select" data-assign-select="${slot.id}" style="flex:1;min-width:110px;padding:6px 8px;font-size:12px;">
-                    ${idleTailors.map((t) => `<option value="${t.id}">${U.escapeHtml(t.name)} (Spd ${t.speedLv})</option>`).join('')}
+                  <select class="select" data-assign-select="${slot.id}" style="flex:1;min-width:130px;padding:6px 8px;font-size:12px;">
+                    ${idleTailors.map((t) => `<option value="${t.id}">${U.escapeHtml(t.name)} (Speed Lv ${t.speedLv}, Quality Lv ${t.qualityLv})</option>`).join('')}
                   </select>
                   <button type="button" class="btn btn-sm btn-primary" data-assign-slot="${slot.id}">Assign</button>
                 </div>`
-              : `<span class="text-muted" style="font-size:12px;">No idle tailors</span>`;
+              : `<span class="text-muted" style="font-size:12px;">No idle tailors available — hire in Tailors tab</span>`;
 
           return `
             <div class="card stack-md" style="padding:14px;border-color:${isWorking ? 'rgba(16,185,129,0.5)' : 'var(--border-subtle)'};">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <div>
-                  <strong>Machine #${slot.num}</strong>
-                  <div class="text-muted" style="font-size:12px;">${mDef ? mDef.name : slot.type}</div>
+                  <strong>${mDef ? mDef.name : slot.type}</strong>
+                  <div class="text-muted" style="font-size:12px;">Base output: ${mDef ? mDef.speedPerMin : 0} cloth/min · Needs 1 Tailor</div>
                 </div>
                 ${statusTag}
               </div>
               <div style="font-size:13px;font-weight:600;color:${assigned ? 'var(--text-primary)' : 'var(--text-muted)'};">
-                ${assigned ? `Tailor: ${U.escapeHtml(assigned.name)}` : 'Slot Empty · 0 output'}
+                ${assigned
+                  ? `Tailor: ${U.escapeHtml(assigned.name)} (Speed Lv ${assigned.speedLv}, Quality Lv ${assigned.qualityLv})`
+                  : 'Empty slot · No cloth produced until a tailor is assigned'}
               </div>
               ${actionHtml}
             </div>

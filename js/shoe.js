@@ -597,8 +597,9 @@
     }
     slot.assignedEmployeeId = emp.id;
     emp.assignedMachineId = slot.id;
+    const mDef = MACHINES[slot.type];
     U.playSound('click');
-    U.showToast('Assigned', `${emp.name} → Machine #${slot.num}`, 'success');
+    U.showToast('Assigned', `${emp.name} → ${mDef ? mDef.name : slot.type}`, 'success');
     app.onStateChanged();
   }
 
@@ -731,7 +732,7 @@
         <div class="card" style="padding:12px;${isCurrent ? 'border-color:rgba(16,185,129,0.5);' : ''}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
             <strong style="font-size:13px;">T${t.tier} · ${t.name}</strong>
-            ${isCurrent ? `<span class="tag tag-green">${f.spaceMode === 'buy' ? 'Owned' : 'Rented'}</span>` : `<span class="tag tag-muted">${t.maxMachines}M / ${t.maxEmployees}E</span>`}
+            ${isCurrent ? `<span class="tag tag-green">${f.spaceMode === 'buy' ? 'Owned' : 'Rented'}</span>` : `<span class="tag tag-muted">${t.maxMachines} Machines · ${t.maxEmployees} Staff</span>`}
           </div>
           ${isLower || isOwned
             ? `<span class="text-muted" style="font-size:11px;">${isOwned ? 'Owned' : 'Unlocked'}</span>`
@@ -879,24 +880,26 @@
             ? `<button type="button" class="btn btn-sm btn-secondary" data-shoe-unassign="${slot.id}">Remove Staff</button>`
             : idleStaff.length > 0
               ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <select class="select" data-shoe-assign-sel="${slot.id}" style="flex:1;min-width:110px;padding:6px 8px;font-size:12px;">
-                    ${idleStaff.map((e) => `<option value="${e.id}">${U.escapeHtml(e.name)}</option>`).join('')}
+                  <select class="select" data-shoe-assign-sel="${slot.id}" style="flex:1;min-width:130px;padding:6px 8px;font-size:12px;">
+                    ${idleStaff.map((e) => `<option value="${e.id}">${U.escapeHtml(e.name)} (Cut ${e.skills.cutting} · Stitch ${e.skills.stitching} · Sole ${e.skills.soling} · Design ${e.skills.design})</option>`).join('')}
                   </select>
                   <button type="button" class="btn btn-sm btn-primary" data-shoe-assign="${slot.id}">Assign</button>
                 </div>`
-              : `<span class="text-muted" style="font-size:12px;">No idle staff</span>`;
+              : `<span class="text-muted" style="font-size:12px;">No idle staff available — hire in Employees tab</span>`;
 
           return `
             <div class="card stack-md" style="padding:14px;border-color:${isWorking ? 'rgba(16,185,129,0.5)' : 'var(--border-subtle)'};">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <div>
-                  <strong>Machine #${slot.num}</strong>
-                  <div style="font-size:12px;color:var(--text-secondary);">${mDef ? mDef.name : slot.type}</div>
+                  <strong>${mDef ? mDef.name : slot.type}</strong>
+                  <div style="font-size:12px;color:var(--text-secondary);">${mDef ? mDef.desc : slot.type} · Needs 1 Staff</div>
                 </div>
                 ${statusTag}
               </div>
               <div style="font-size:13px;font-weight:600;color:${assigned ? 'var(--text-primary)' : 'var(--text-muted)'};">
-                ${assigned ? `Staff: ${U.escapeHtml(assigned.name)}` : 'Slot Empty · 0 output'}
+                ${assigned
+                  ? `Staff: ${U.escapeHtml(assigned.name)} (Cut ${assigned.skills.cutting} · Stitch ${assigned.skills.stitching} · Sole ${assigned.skills.soling} · Design ${assigned.skills.design})`
+                  : 'Empty slot · Assign staff to run this stage'}
               </div>
               ${actionHtml}
             </div>
