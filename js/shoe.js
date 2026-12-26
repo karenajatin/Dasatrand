@@ -94,6 +94,7 @@
       spaceTier: 0, // highest tier acquired (legacy compat)
       spaceMode: null, // 'rent' | 'buy' | null
       spaces: {}, // { [tier]: { rent: count, buy: count } }
+      spaceLots: [], // [{ tier, buyCost, boughtDay }] for +1%/day appreciation
       electricity: false,
       wiring: false,
       autoPayElec: true,
@@ -153,6 +154,11 @@
     const validEmps = new Set(f.employees.map((e) => e.id));
     f.machineSlots.forEach((s, idx) => {
       s.num = idx + 1;
+      if (!Number.isFinite(Number(s.workingDays))) s.workingDays = 0;
+      if (s.needsRenew === undefined) s.needsRenew = false;
+      if (s.broken === undefined) s.broken = false;
+      if (!Number.isFinite(Number(s.repairCost))) s.repairCost = 0;
+      if (!Number.isFinite(Number(s.lastWearDay))) s.lastWearDay = 1;
       if (s.assignedEmployeeId && !validEmps.has(s.assignedEmployeeId)) {
         s.assignedEmployeeId = null;
       }
@@ -201,6 +207,15 @@
         buy: f.spaceMode === 'buy' ? 1 : 0
       };
     }
+    if (!Array.isArray(f.spaceLots)) f.spaceLots = [];
+    const curDay = state.account ? C.getGameClock(state.account.createdAt).day : 1;
+    SPACE_TIERS.forEach((t) => {
+      const bought = (f.spaces[t.tier] && f.spaces[t.tier].buy) || 0;
+      const existing = f.spaceLots.filter((l) => l.tier === t.tier).length;
+      for (let i = existing; i < bought; i++) {
+        f.spaceLots.push({ tier: t.tier, buyCost: t.buyCost, boughtDay: curDay });
+      }
+    });
     syncMachineSlots(f);
     return f;
   }
@@ -231,27 +246,41 @@
     return MACHINE_ORDER.reduce((sum, id) => sum + (f.machines[id] || 0) * ((MACHINES[id] && MACHINES[id].size) || 1), 0);
   }
 
-  function getResaleValue(f) {
+  function getResaleValue(f, currentDay) {
     if (!f) return 0;
+    const day = Number.isFinite(Number(currentDay)) ? Number(currentDay) : (f.lastElecDay || 1);
     let total = 0;
-    if (f.spaces && typeof f.spaces === 'object') {
+    // Land appreciates +1% per game day owned (e.g. 5 days = 105%)
+    if (Array.isArray(f.spaceLots) && f.spaceLots.length > 0) {
+      f.spaceLots.forEach((lot) => {
+        const daysOwned = Math.max(0, day - (lot.boughtDay || day));
+        total += Math.round((lot.buyCost || 0) * (100 + daysOwned) / 100);
+      });
+    } else if (f.spaces && typeof f.spaces === 'object') {
       SPACE_TIERS.forEach((t) => {
         const entry = f.spaces[t.tier];
         const bought = entry ? Math.max(0, Math.floor(Number(entry.buy) || 0)) : 0;
-        if (bought > 0) total += Math.round(t.buyCost * bought * 0.6);
+        if (bought > 0) total += Math.round(t.buyCost * bought);
+      });
+    }
+    // Machines depreciate -1% per working game day (min 10% floor)
+    if (Array.isArray(f.machineSlots) && f.machineSlots.length > 0) {
+      f.machineSlots.forEach((slot) => {
+        const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 0;
+        const pct = Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0)));
+        total += Math.round(base * pct / 100);
       });
     } else {
-      const space = getSpaceDef(f);
-      if (space && f.spaceMode === 'buy') total += Math.round(space.buyCost * 0.6);
+      MACHINE_ORDER.forEach((id) => {
+        const cnt = f.machines[id] || 0;
+        for (let i = 0; i < cnt; i++) {
+          total += getMachineCost(id, i);
+        }
+      });
     }
-    MACHINE_ORDER.forEach((id) => {
-      const cnt = f.machines[id] || 0;
-      for (let i = 0; i < cnt; i++) {
-        total += Math.round(getMachineCost(id, i) * 0.6);
-      }
-    });
+    // Raw materials resell at 90%
     MATERIAL_ORDER.forEach((id) => {
-      total += Math.round((f.materials[id] || 0) * MATERIALS[id].buyCost * 0.7);
+      total += Math.round((f.materials[id] || 0) * MATERIALS[id].buyCost * 0.9);
     });
     total += Math.round(f.shoeValue || 0);
     return Math.max(0, Math.round(total));
@@ -344,7 +373,7 @@
     const workingEmps = [];
     let workingSlots = 0;
     (f.machineSlots || []).forEach((slot) => {
-      if (!slot.assignedEmployeeId) return;
+      if (!slot.assignedEmployeeId || slot.broken || slot.needsRenew) return;
       const emp = f.employees.find((e) => e.id === slot.assignedEmployeeId);
       if (!emp || emp.training) return;
       activeByStage[slot.type] = (activeByStage[slot.type] || 0) + 1;
@@ -519,9 +548,32 @@
       }
     }
 
-    // 4. 4-Stage Production Loop
+    // 4. 4-Stage Production Loop + Daily Machine Wear (-1%/working day, 100d renew, 0.5% breakdown)
     const r = getRates(f);
     if (!r.isRunning) return changed;
+
+    if (app.state.account) {
+      f.machineSlots.forEach((slot) => {
+        if (!slot.assignedEmployeeId || slot.broken || slot.needsRenew) return;
+        const e = f.employees.find((x) => x.id === slot.assignedEmployeeId);
+        if (!e || e.training) return;
+        if (!Number.isFinite(Number(slot.lastWearDay))) slot.lastWearDay = clock.day;
+        if (clock.day > slot.lastWearDay) {
+          const daysWorked = Math.min(10, clock.day - slot.lastWearDay);
+          slot.lastWearDay = clock.day;
+          slot.workingDays = Math.min(100, (slot.workingDays || 0) + daysWorked);
+          const baseCost = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 2000;
+          if (slot.workingDays >= 100) {
+            slot.needsRenew = true;
+            changed = true;
+          } else if (Math.random() < 0.005 * daysWorked) {
+            slot.broken = true;
+            slot.repairCost = Math.round(baseCost * (0.10 + Math.random() * 0.70));
+            changed = true;
+          }
+        }
+      });
+    }
 
     f.progressSec = (Number(f.progressSec) || 0) + Math.max(0, dtSec);
     if (f.progressSec >= r.prodTimeSec) {
@@ -556,6 +608,11 @@
     const label = mode === 'buy' ? `Buy Shoe Space T${tier}` : `Rent Shoe Space T${tier}`;
     if (!spend(app.state, f, cost, label, def.name)) return;
     f.spaces[tier][mode] = (f.spaces[tier][mode] || 0) + 1;
+    if (mode === 'buy') {
+      const curDay = app.state.account ? C.getGameClock(app.state.account.createdAt).day : 1;
+      if (!Array.isArray(f.spaceLots)) f.spaceLots = [];
+      f.spaceLots.push({ tier, buyCost: def.buyCost, boughtDay: curDay });
+    }
     if (tier >= (f.spaceTier || 0)) {
       f.spaceTier = tier;
       f.spaceMode = mode;
@@ -687,6 +744,31 @@
     slot.assignedEmployeeId = null;
     U.playSound('click');
     U.showToast('Removed', `${emp ? emp.name : 'Staff'} is now Idle`, 'info');
+    app.onStateChanged();
+  }
+
+  function repairMachineSlot(app, slotId) {
+    const f = ensureShoe(app.state);
+    const slot = f.machineSlots.find((s) => s.id === slotId);
+    if (!slot || !slot.broken) return;
+    const cost = Math.max(1, Math.round(slot.repairCost || 0));
+    if (!spend(app.state, f, cost, `Repair ${MACHINES[slot.type].name}`, 'Breakdown fixed')) return;
+    slot.broken = false;
+    slot.repairCost = 0;
+    U.playSound('success');
+    app.onStateChanged();
+  }
+
+  function renewMachineSlot(app, slotId) {
+    const f = ensureShoe(app.state);
+    const slot = f.machineSlots.find((s) => s.id === slotId);
+    if (!slot || !slot.needsRenew) return;
+    const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 2000;
+    const cost = Math.round(base * 0.5);
+    if (!spend(app.state, f, cost, `Renew ${MACHINES[slot.type].name}`, '100-day renewal (50%)')) return;
+    slot.workingDays = 0;
+    slot.needsRenew = false;
+    U.playSound('success');
     app.onStateChanged();
   }
 
@@ -955,12 +1037,24 @@
       : f.machineSlots.map((slot) => {
           const mDef = MACHINES[slot.type];
           const assigned = slot.assignedEmployeeId ? f.employees.find((e) => e.id === slot.assignedEmployeeId) : null;
-          const isWorking = Boolean(assigned && !assigned.training && r.powerActive && (f.materials[r.mat.id] || 0) >= 1);
-          const statusTag = assigned
-            ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
-            : `<span class="tag tag-red">Empty</span>`;
+          const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && (f.materials[r.mat.id] || 0) >= 1);
+          const mBase = (mDef && mDef.baseCost) || 2000;
+          const renewCost = Math.round(mBase * 0.5);
+          const statusTag = slot.broken
+            ? `<span class="tag tag-red">Broken</span>`
+            : slot.needsRenew
+              ? `<span class="tag tag-red">Renew (100d)</span>`
+              : assigned
+                ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
+                : `<span class="tag tag-red">Empty</span>`;
 
-          const actionHtml = assigned
+          const maintenanceHtml = slot.broken
+            ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-repair="${slot.id}" ${state.cash >= slot.repairCost ? '' : 'disabled'}>Repair · ${U.formatMoney(slot.repairCost)}</button>`
+            : slot.needsRenew
+              ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-renew="${slot.id}" ${state.cash >= renewCost ? '' : 'disabled'}>Renew 50% · ${U.formatMoney(renewCost)}</button>`
+              : '';
+
+          const actionHtml = maintenanceHtml || (assigned
             ? `<button type="button" class="btn btn-sm btn-secondary" data-shoe-unassign="${slot.id}">Remove Staff</button>`
             : idleStaff.length > 0
               ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -969,14 +1063,14 @@
                   </select>
                   <button type="button" class="btn btn-sm btn-primary" data-shoe-assign="${slot.id}">Assign</button>
                 </div>`
-              : `<span class="text-muted" style="font-size:12px;">No idle staff available — hire in Employees tab</span>`;
+              : `<span class="text-muted" style="font-size:12px;">No idle staff available — hire in Employees tab</span>`);
 
           return `
-            <div class="card stack-md" style="padding:14px;border-color:${isWorking ? 'rgba(16,185,129,0.5)' : 'var(--border-subtle)'};">
+            <div class="card stack-md" style="padding:14px;border-color:${slot.broken || slot.needsRenew ? 'rgba(244,63,94,0.55)' : isWorking ? 'rgba(16,185,129,0.5)' : 'var(--border-subtle)'};">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <div>
                   <strong>${mDef ? mDef.name : slot.type}</strong>
-                  <div style="font-size:12px;color:var(--text-secondary);">${mDef ? mDef.desc : slot.type} · Needs 1 Staff</div>
+                  <div style="font-size:12px;color:var(--text-secondary);">${mDef ? mDef.desc : slot.type} · Wear: ${slot.workingDays || 0}/100d</div>
                 </div>
                 ${statusTag}
               </div>
@@ -1027,15 +1121,17 @@
     else if (activeTab === 'materials') body = renderMaterials(app.state, f);
     else if (activeTab === 'employees') body = renderEmployees(app.state, f, r);
 
-    const hasAssets = f.spaceTier > 0 || r.totalMachines > 0 || getResaleValue(f) > 0;
+    const curDay = app.state.account ? C.getGameClock(app.state.account.createdAt).day : 1;
+    const resaleVal = getResaleValue(f, curDay);
+    const hasAssets = f.spaceTier > 0 || r.totalMachines > 0 || resaleVal > 0;
     const closeCardHtml = hasAssets ? `
       <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:rgba(244,63,94,0.45);margin-top:8px;">
         <div>
           <strong style="font-size:14px;color:#fda4af;">Close Shoe Company</strong>
-          <div class="text-muted" style="font-size:12px;">Sells all bought land/space (60%), all machines (60%), all raw materials (70%) &amp; stock (100%)</div>
+          <div class="text-muted" style="font-size:12px;">Land: +(days)% · Machines: -(working days)% · Materials: 90% · Stock: 100%</div>
         </div>
         <button type="button" class="btn btn-sm btn-danger" id="shoe-close-btn">
-          Close &amp; Sell All (${U.formatMoney(getResaleValue(f))})
+          Close &amp; Sell All (${U.formatMoney(resaleVal)})
         </button>
       </div>
     ` : '';
@@ -1070,6 +1166,12 @@
     });
     container.querySelectorAll('[data-shoe-unassign]').forEach((b) => {
       b.addEventListener('click', () => removeEmployeeFromMachine(app, b.getAttribute('data-shoe-unassign')));
+    });
+    container.querySelectorAll('[data-shoe-repair]').forEach((b) => {
+      b.addEventListener('click', () => repairMachineSlot(app, b.getAttribute('data-shoe-repair')));
+    });
+    container.querySelectorAll('[data-shoe-renew]').forEach((b) => {
+      b.addEventListener('click', () => renewMachineSlot(app, b.getAttribute('data-shoe-renew')));
     });
     const auto = container.querySelector('#shoe-autosell');
     if (auto) auto.addEventListener('change', () => {
@@ -1153,6 +1255,8 @@
     getRates,
     assignEmployeeToMachine,
     removeEmployeeFromMachine,
+    repairMachineSlot,
+    renewMachineSlot,
     payElectricityBill,
     tick,
     renderHtml,
