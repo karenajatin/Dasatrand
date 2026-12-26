@@ -21,13 +21,15 @@
     'Mega Facility', 'Global Textile Empire'
   ];
 
+  const BILLING_PERIOD_DAYS = 180; // 6 months (1 day = 10 real min)
+
   const SPACE_TIERS = SPACE_NAMES.map((name, i) => {
     const tier = i + 1;
     const buyCost = Math.round(100 * Math.pow(1.48, i));
-    const rentPerDay = Math.max(8, Math.round(buyCost * 0.12));
+    const rentPerPeriod = Math.max(25, Math.round(buyCost * 0.25)); // per 6 months (180 days)
     const maxMachines = Math.min(90, 1 + i * 2 + Math.floor(i * i * 0.12));
     const maxTailors = Math.min(95, 1 + i * 2 + Math.floor(i * i * 0.14));
-    return { tier, name, buyCost, rentPerDay, maxMachines, maxTailors };
+    return { tier, name, buyCost, rentPerPeriod, maxMachines, maxTailors };
   });
 
   const INFRA_ITEMS = {
@@ -58,7 +60,7 @@
   ];
   const TAILOR_BASE_COST = 120;
   const TAILOR_COST_GROWTH = 1.18;
-  const TAILOR_WAGE_PER_DAY = 8;
+  const TAILOR_WAGE_PER_PERIOD = 40; // per 6 months (180 days)
   const MAX_SKILL_LEVEL = 10;
 
   let activeTab = 'overview'; // 'overview' | 'space' | 'machines' | 'tailors' | 'materials'
@@ -189,23 +191,24 @@
       }
     });
 
-    // 2. Daily Rent & Tailor Wages (synced to 10 min = 1 game day clock)
+    // 2. 6-Month Rent & Tailor Wages (every 180 game days)
     if (state.account) {
       const clock = C.getGameClock(state.account.createdAt);
       const lastDay = f.lastBilledDay || clock.day;
-      if (clock.day > lastDay) {
-        const daysDue = Math.min(20, clock.day - lastDay);
+      const elapsedDays = clock.day - lastDay;
+      if (elapsedDays >= BILLING_PERIOD_DAYS) {
+        const periodsDue = Math.min(10, Math.floor(elapsedDays / BILLING_PERIOD_DAYS));
         const space = getSpaceDef(f);
-        const dailyRent = (space && f.spaceMode === 'rent') ? space.rentPerDay : 0;
-        const dailyWages = f.tailors.length * TAILOR_WAGE_PER_DAY;
-        const totalDue = Math.round((dailyRent + dailyWages) * daysDue);
-        f.lastBilledDay = clock.day;
+        const periodRent = (space && f.spaceMode === 'rent') ? space.rentPerPeriod : 0;
+        const periodWages = f.tailors.length * TAILOR_WAGE_PER_PERIOD;
+        const totalDue = Math.round((periodRent + periodWages) * periodsDue);
+        f.lastBilledDay = lastDay + periodsDue * BILLING_PERIOD_DAYS;
         if (totalDue > 0) {
           const paid = Math.min(state.cash, totalDue);
           state.cash = Math.max(0, Math.round(state.cash - paid));
           f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
           if (paid > 0) {
-            S.addLedgerEntry(state, 'upgrade', 'Factory Upkeep', `${daysDue}d rent & wages`, -paid);
+            S.addLedgerEntry(state, 'upgrade', 'Factory 6-Mo Bill', `${periodsDue}× rent & wages`, -paid);
             changed = true;
           }
         }
@@ -263,7 +266,7 @@
     if (!def) return;
     if (mode === 'rent') {
       if (f.spaceTier >= tier && f.spaceMode === 'buy') return;
-      if (!spend(app.state, f, def.rentPerDay, `Rent: ${def.name}`, `Tier ${tier} (Day 1 rent)`)) return;
+      if (!spend(app.state, f, def.rentPerPeriod, `Rent: ${def.name}`, `Tier ${tier} (6-month term)`)) return;
       f.spaceTier = tier;
       f.spaceMode = 'rent';
       if (app.state.account) f.lastBilledDay = C.getGameClock(app.state.account.createdAt).day;
@@ -325,7 +328,7 @@
     }
     const cost = getTailorHireCost(f.tailors.length);
     const name = TAILOR_NAMES[f.tailors.length % TAILOR_NAMES.length] + (f.tailors.length >= TAILOR_NAMES.length ? ` ${f.tailors.length + 1}` : '');
-    if (!spend(app.state, f, cost, `Hired ${name}`, `Wage $${TAILOR_WAGE_PER_DAY}/day`)) return;
+    if (!spend(app.state, f, cost, `Hired ${name}`, `Wage $${TAILOR_WAGE_PER_PERIOD}/6m`)) return;
     f.tailors.push({
       id: 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       name,
@@ -415,7 +418,7 @@
           </div>
 
           <div class="progress-bar" style="margin-bottom:12px;"><div class="progress-fill" style="width:${r.isRunning ? progPct : 0}%"></div></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${gateHtml}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${gateHtml}<span class="tag tag-blue tabular">Next Bill: Day ${(f.lastBilledDay || 1) + BILLING_PERIOD_DAYS}</span></div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border-subtle);">
             <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
@@ -475,8 +478,8 @@
             ${isCurrent ? `<span class="tag tag-green">${f.spaceMode === 'buy' ? 'Owned' : 'Rented'}</span>` : `<span class="tag tag-muted">${t.maxMachines}M / ${t.maxTailors}T</span>`}
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm btn-secondary" data-space="${t.tier}:rent" ${isOwned || (isCurrent && f.spaceMode === 'rent') || state.cash < t.rentPerDay ? 'disabled' : ''}>
-              Rent ${U.formatMoney(t.rentPerDay)}/d
+            <button type="button" class="btn btn-sm btn-secondary" data-space="${t.tier}:rent" ${isOwned || (isCurrent && f.spaceMode === 'rent') || state.cash < t.rentPerPeriod ? 'disabled' : ''}>
+              Rent ${U.formatMoney(t.rentPerPeriod)}/6m
             </button>
             <button type="button" class="btn btn-sm btn-primary" data-space="${t.tier}:buy" ${isOwned || state.cash < buyPrice ? 'disabled' : ''}>
               ${isOwned ? 'Owned' : `Buy ${U.formatMoney(buyPrice)}`}
@@ -561,7 +564,7 @@
     return `
       <div class="stack-md">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Wage ${U.formatMoney(TAILOR_WAGE_PER_DAY)}/d</span>
+          <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Wage ${U.formatMoney(TAILOR_WAGE_PER_PERIOD)}/6m</span>
           <button type="button" class="btn btn-primary" id="fac-hire-btn" ${canHire ? '' : 'disabled'}>
             Hire Tailor · ${U.formatMoney(hireCost)}
           </button>
