@@ -61,9 +61,8 @@
     'Aarav', 'Priya', 'Rohan', 'Meera', 'Kabir', 'Neha', 'Vikram', 'Ananya',
     'Dev', 'Riya', 'Karan', 'Isha', 'Arjun', 'Kavya', 'Siddharth', 'Tara'
   ];
-  const TAILOR_BASE_COST = 120;
-  const TAILOR_COST_GROWTH = 1.18;
-  const TAILOR_WAGE_PER_PERIOD = 40; // per 6 months (180 days)
+  const TAILOR_BASE_COST = 0; // Free to hire — paid monthly salary instead
+  const TAILOR_WAGE_PER_MONTH = 200; // billed every 30 game days (1 game month)
   const MAX_SKILL_LEVEL = 10;
 
   let activeTab = 'overview'; // 'overview' | 'space' | 'machines' | 'tailors' | 'materials'
@@ -376,58 +375,65 @@
       }
     });
 
-    // 2. Monthly Electricity Bill (every 30 game days, respects Auto-Pay toggle)
-    if (state.account && f.electricity && f.spaceTier > 0) {
+    // 2. Monthly Electricity Bill & Monthly Tailor Salaries (every 30 game days)
+    if (state.account && f.spaceTier > 0) {
       const clock = C.getGameClock(state.account.createdAt);
       const lastElec = f.lastElecDay || clock.day;
       if (clock.day - lastElec >= ELEC_BILL_DAYS) {
         const monthsDue = Math.min(3, Math.floor((clock.day - lastElec) / ELEC_BILL_DAYS));
         f.lastElecDay = lastElec + monthsDue * ELEC_BILL_DAYS;
-        const monthlyCost = getDailyElectricityCost(f);
-        const totalDue = monthlyCost * monthsDue;
-        if (totalDue > 0) {
-          if (f.autoPayElec !== false && state.cash >= totalDue && !f.sealed) {
-            state.cash = Math.max(0, Math.round(state.cash - totalDue));
-            f.totalExpenses = Math.round((f.totalExpenses || 0) + totalDue);
-            f.powerOn = true;
-            f.unpaidElecDays = 0;
-            f.owedElec = 0;
-            S.addLedgerEntry(state, 'upgrade', 'Electricity Bill', `Auto-paid ${monthsDue}mo`, -totalDue);
-            changed = true;
-          } else {
-            f.powerOn = false;
-            f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + monthsDue);
-            f.owedElec = Math.round((f.owedElec || 0) + totalDue);
-            if (f.unpaidElecDays >= MAX_UNPAID_ELEC_DAYS) {
-              f.sealed = true;
-              U.showToast('Factory Sealed!', `Unpaid electricity ${MAX_UNPAID_ELEC_DAYS} months`, 'error');
+
+        // Tailor monthly salaries
+        const salaryDue = f.tailors.length * TAILOR_WAGE_PER_MONTH * monthsDue;
+        if (salaryDue > 0) {
+          const paidSal = Math.min(state.cash, salaryDue);
+          state.cash = Math.max(0, Math.round(state.cash - paidSal));
+          f.totalExpenses = Math.round((f.totalExpenses || 0) + paidSal);
+          if (paidSal > 0) S.addLedgerEntry(state, 'upgrade', 'Tailor Salaries', `${f.tailors.length} staff · ${monthsDue}mo`, -paidSal);
+          changed = true;
+        }
+
+        // Electricity bill (scales with machine count & tailor count)
+        if (f.electricity) {
+          const monthlyCost = getDailyElectricityCost(f);
+          const totalDue = monthlyCost * monthsDue;
+          if (totalDue > 0) {
+            if (f.autoPayElec !== false && state.cash >= totalDue && !f.sealed) {
+              state.cash = Math.max(0, Math.round(state.cash - totalDue));
+              f.totalExpenses = Math.round((f.totalExpenses || 0) + totalDue);
+              f.powerOn = true;
+              f.unpaidElecDays = 0;
+              f.owedElec = 0;
+              S.addLedgerEntry(state, 'upgrade', 'Electricity Bill', `Auto-paid ${monthsDue}mo`, -totalDue);
+              changed = true;
             } else {
-              U.showToast('Power Cut!', f.autoPayElec === false ? 'Auto-Pay is OFF — pay monthly bill' : 'Insufficient cash for bill', 'warning');
+              f.powerOn = false;
+              f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + monthsDue);
+              f.owedElec = Math.round((f.owedElec || 0) + totalDue);
+              if (f.unpaidElecDays >= MAX_UNPAID_ELEC_DAYS) f.sealed = true;
+              changed = true;
             }
-            changed = true;
           }
         }
       }
     }
 
-    // 3. 6-Month Rent & Tailor Wages (every 180 game days)
+    // 3. 6-Month Space Rent (every 180 game days)
     if (state.account) {
       const clock = C.getGameClock(state.account.createdAt);
       const lastDay = f.lastBilledDay || clock.day;
       const elapsedDays = clock.day - lastDay;
       if (elapsedDays >= BILLING_PERIOD_DAYS) {
         const periodsDue = Math.min(10, Math.floor(elapsedDays / BILLING_PERIOD_DAYS));
-        const space = getSpaceDef(f);
-        const periodRent = (space && f.spaceMode === 'rent') ? space.rentPerPeriod : 0;
-        const periodWages = f.tailors.length * TAILOR_WAGE_PER_PERIOD;
-        const totalDue = Math.round((periodRent + periodWages) * periodsDue);
+        const cap = getTotalSpaceCapacity(f);
+        const totalDue = Math.round(cap.monthlyRent * periodsDue);
         f.lastBilledDay = lastDay + periodsDue * BILLING_PERIOD_DAYS;
         if (totalDue > 0) {
           const paid = Math.min(state.cash, totalDue);
           state.cash = Math.max(0, Math.round(state.cash - paid));
           f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
           if (paid > 0) {
-            S.addLedgerEntry(state, 'upgrade', 'Factory 6-Mo Bill', `${periodsDue}× rent & wages`, -paid);
+            S.addLedgerEntry(state, 'upgrade', 'Factory 6-Mo Rent', `${periodsDue}× rent`, -paid);
             changed = true;
           }
         }
@@ -528,14 +534,14 @@
     const cap = getTotalSpaceCapacity(f);
     if (cap.totalCount <= 0) return;
     if (f.tailors.length >= cap.maxTailors) return;
-    const cost = getTailorHireCost(f.tailors.length);
     const name = TAILOR_NAMES[f.tailors.length % TAILOR_NAMES.length] + (f.tailors.length >= TAILOR_NAMES.length ? ` ${f.tailors.length + 1}` : '');
-    if (!spend(app.state, f, cost, `Hired ${name}`, `Wage $${TAILOR_WAGE_PER_PERIOD}/6m`)) return;
+    S.addLedgerEntry(app.state, 'upgrade', `Hired ${name}`, `Salary $${TAILOR_WAGE_PER_MONTH}/mo`, 0);
     f.tailors.push({
       id: 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       name,
       speedLv: 1,
       qualityLv: 1,
+      assignedMachineId: null,
       training: null
     });
     U.playSound('upgrade');
@@ -682,7 +688,10 @@
           <div class="product-stats-row" style="margin-bottom:12px;">
             <div><div class="pstat-label">Output</div><div class="pstat-val tabular text-green">${r.unitsPerMin.toFixed(1)}/m</div></div>
             <div><div class="pstat-label">Active Slots</div><div class="pstat-val tabular">${r.workingSlots}/${r.totalMachines}</div></div>
-            <div><div class="pstat-label">Power/Day</div><div class="pstat-val tabular text-amber">${U.formatMoney(r.dailyElectricity)}</div></div>
+            <div><div class="pstat-label">Power/Mo</div><div class="pstat-val tabular text-amber">${U.formatMoney(r.dailyElectricity)}</div></div>
+          </div>
+          <div class="text-muted tabular" style="font-size:11px;margin-bottom:10px;">
+            Electricity: $${ELEC_BASE_COST} base + ${r.totalMachines} machines × $${ELEC_PER_MACHINE} + ${f.tailors.length} tailors × $${ELEC_PER_TAILOR} · Salaries: ${U.formatMoney(f.tailors.length * TAILOR_WAGE_PER_MONTH)}/mo
           </div>
 
           <div class="progress-bar" style="margin-bottom:12px;"><div class="progress-fill" style="width:${r.isRunning ? progPct : 0}%"></div></div>
@@ -834,7 +843,7 @@
             <div class="card stack-md" style="padding:14px;">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong>${U.escapeHtml(t.name)}</strong>
-                ${busy ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)}</span>` : `<span class="tag tag-green">Active</span>`}
+                ${busy ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)} · Paused (0 output)</span>` : `<span class="tag tag-green">Active · ${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo</span>`}
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:speed" ${busy || t.speedLv >= MAX_SKILL_LEVEL || state.cash < spCost ? 'disabled' : ''} style="flex:1;">
@@ -851,9 +860,9 @@
     return `
       <div class="stack-md">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Wage ${U.formatMoney(TAILOR_WAGE_PER_PERIOD)}/6m</span>
+          <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Salary ${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo</span>
           <button type="button" class="btn btn-primary" id="fac-hire-btn" ${canHire ? '' : 'disabled'}>
-            Hire Tailor · ${U.formatMoney(hireCost)}
+            Hire Tailor · Free (${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo)
           </button>
         </div>
         <div class="grid-2">${listHtml}</div>

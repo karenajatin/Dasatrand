@@ -80,7 +80,7 @@
     'Arjun', 'Kavita', 'Nikhil', 'Pooja', 'Rahul', 'Sneha', 'Manish', 'Divya',
     'Ramesh', 'Komal', 'Sagar', 'Nisha', 'Deepak', 'Asha', 'Vivek', 'Rekha'
   ];
-  const EMPLOYEE_HIRE_COST = 120; // flat hire cost
+  const EMPLOYEE_HIRE_COST = 0; // Free to hire — paid monthly salary instead
   const EMPLOYEE_DAILY_SALARY = 200;
   const ELEC_BASE_COST = 500;
   const ELEC_PER_MACHINE = 100;
@@ -595,14 +595,14 @@
     const cap = getTotalSpaceCapacity(f);
     if (cap.totalCount <= 0) return;
     if (f.employees.length >= cap.maxEmployees) return;
-    const cost = getEmployeeHireCost();
     const idx = f.employees.length;
     const name = EMPLOYEE_NAMES[idx % EMPLOYEE_NAMES.length] + (idx >= EMPLOYEE_NAMES.length ? ` ${idx + 1}` : '');
-    if (!spend(app.state, f, cost, `Hired ${name}`, `Salary $${EMPLOYEE_DAILY_SALARY}/day`)) return;
+    S.addLedgerEntry(app.state, 'upgrade', `Hired ${name}`, `Salary $${EMPLOYEE_DAILY_SALARY}/day`, 0);
     f.employees.push({
       id: 'emp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       name,
       skills: { cutting: 1, stitching: 1, soling: 1, design: 1 },
+      assignedMachineId: null,
       training: null
     });
     U.playSound('success');
@@ -933,7 +933,7 @@
             <div class="card stack-md" style="padding:12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong>${U.escapeHtml(e.name)}</strong>
-                ${busy ? `<span class="tag tag-amber tabular">${SKILLS[e.training.skill].name} ${formatTrainTime(leftSec)}</span>` : `<span class="tag tag-green">Active</span>`}
+                ${busy ? `<span class="tag tag-amber tabular">${SKILLS[e.training.skill].name} ${formatTrainTime(leftSec)} · Paused (0 output)</span>` : `<span class="tag tag-green">Active</span>`}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">${skillBtns}</div>
             </div>
@@ -945,7 +945,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="tag tag-muted tabular">Staff: ${f.employees.length} / ${maxE} · Salary ${U.formatMoney(EMPLOYEE_DAILY_SALARY)}/day</span>
           <button type="button" class="btn btn-primary btn-sm" id="shoe-hire-btn" ${canHire ? '' : 'disabled'}>
-            Hire · ${U.formatMoney(hireCost)}
+            Hire Staff · Free (${U.formatMoney(EMPLOYEE_DAILY_SALARY)}/day)
           </button>
         </div>
         <div class="grid-2">${listHtml}</div>
