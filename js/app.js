@@ -214,6 +214,7 @@
     navigate(viewId) {
       if (!VIEW_META[viewId]) return;
       if (viewId !== this.activeView) global.DTTasks.clearTimers();
+      if (viewId === 'tasks') global.DTTasks.closeMobileTask();
       this.activeView = viewId;
 
       document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {

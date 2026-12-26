@@ -27,6 +27,7 @@
   let sessionTypingStartedAt = 0;
 
   let activeTask = 'puzzle';
+  let mobileTaskOpen = false;
   let feedback = null; // { type: 'success'|'error'|'info', text: string }
   let cooldownTimer = null;
   let memoryTimer = null;
@@ -489,13 +490,25 @@
       ? `<div class="task-feedback ${feedback.type}">${U.icon(feedback.type === 'success' ? 'check' : feedback.type === 'error' ? 'alert' : 'info')}<span>${U.escapeHtml(feedback.text)}</span></div>`
       : '';
 
+    const isMobile = window.matchMedia && window.matchMedia('(max-width: 920px)').matches;
+    const showListOnly = isMobile && !mobileTaskOpen;
+    const showArenaOnly = isMobile && mobileTaskOpen;
+
     container.innerHTML = `
       <div class="stack-lg">
-        <div class="task-selector-grid">
-          ${selectorHtml}
-        </div>
+        ${!showArenaOnly ? `
+          <div class="task-selector-grid">
+            ${selectorHtml}
+          </div>
+        ` : ''}
 
+        ${!showListOnly ? `
         <div class="card task-arena">
+          ${showArenaOnly ? `
+            <button type="button" class="btn btn-sm btn-secondary" id="task-back-btn" style="margin-bottom:14px;">
+              ← Back to Tasks
+            </button>
+          ` : ''}
           <div class="card-header">
             <div>
               <h2 class="card-title" style="font-size:18px;">
@@ -519,6 +532,7 @@
           ${bodyHtml}
           ${feedbackHtml}
         </div>
+        ` : ''}
       </div>
     `;
 
@@ -685,18 +699,35 @@
 
   // ---- Event Binding ----
   function bindEvents(container, app) {
+    const backBtn = document.getElementById('task-back-btn');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => {
+        clearTimers();
+        if (rounds.memory && rounds.memory.phase === 'showing') {
+          generateMemoryIdle(app.state);
+        }
+        mobileTaskOpen = false;
+        feedback = null;
+        U.playSound('click');
+        render(app);
+      });
+    }
+
     container.querySelectorAll('[data-select-task]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const next = btn.getAttribute('data-select-task');
-        if (next === activeTask) return;
+        const isMobileClick = window.matchMedia && window.matchMedia('(max-width: 920px)').matches;
+        if (next === activeTask && !isMobileClick) return;
         clearTimers();
         if (rounds.memory && rounds.memory.phase === 'showing') {
           generateMemoryIdle(app.state);
         }
         activeTask = next;
+        if (isMobileClick) mobileTaskOpen = true;
         feedback = null;
         U.playSound('click');
         render(app);
+        if (isMobileClick) window.scrollTo(0, 0);
       });
     });
 
@@ -1033,10 +1064,17 @@
     ensureRounds(state);
   }
 
+  function closeMobileTask() {
+    mobileTaskOpen = false;
+    feedback = null;
+    clearTimers();
+  }
+
   global.DTTasks = {
     render,
     handleKeyDown,
     resetAllRounds,
-    clearTimers
+    clearTimers,
+    closeMobileTask
   };
 })(window);
