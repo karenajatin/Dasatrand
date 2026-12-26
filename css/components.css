@@ -1580,3 +1580,54 @@
   .math-equation { font-size: 32px; }
   .task-form-row { flex-direction: column; }
 }
+
+/* ==========================================================================
+   Filter Bar & Tab Pills (fix white-on-white default browser buttons)
+   ========================================================================== */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.filter-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.filter-pill:hover {
+  background: var(--bg-surface-3);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.filter-pill.active {
+  background: linear-gradient(135deg, var(--green-400) 0%, var(--green-600) 100%);
+  border-color: rgba(110, 231, 183, 0.55);
+  color: #03150d;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.25);
+}
+
+button.tag {
+  appearance: none;
+  -webkit-appearance: none;
+  font-family: inherit;
+  background-color: var(--bg-surface-2);
+  color: var(--text-primary);
+}
