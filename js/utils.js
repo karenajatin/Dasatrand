@@ -68,11 +68,11 @@
   }
 
   function formatMoney(value, showSign) {
-    const n = Number(value) || 0;
+    const n = Math.round(Number(value) || 0);
     const abs = Math.abs(n);
     const formatted = abs.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0
     });
     if (n < 0) return `-$${formatted}`;
     if (showSign && n > 0) return `+$${formatted}`;
@@ -80,11 +80,11 @@
   }
 
   function formatCompactMoney(value) {
-    const n = Number(value) || 0;
+    const n = Math.round(Number(value) || 0);
     const abs = Math.abs(n);
     const sign = n < 0 ? '-' : '';
-    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
-    if (abs >= 1e4) return `${sign}$${(abs / 1e3).toFixed(1)}K`;
+    if (abs >= 1e6) return `${sign}$${abs % 1e6 === 0 ? abs / 1e6 : (abs / 1e6).toFixed(1)}M`;
+    if (abs >= 1e4) return `${sign}$${Math.round(abs / 1e3)}K`;
     return formatMoney(n);
   }
 

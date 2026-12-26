@@ -980,32 +980,42 @@
     font-size: 13px;
     flex: 1;
   }
-  /* Compact horizontal Level card on mobile instead of tall stacked block */
+  /* Ultra-compact horizontal Level card on mobile */
   .hero-goal-panel {
     flex-direction: row;
     text-align: left;
-    padding: 10px 12px;
-    gap: 12px;
+    padding: 8px 12px;
+    gap: 10px;
   }
   .ring-gauge {
-    width: 60px;
-    height: 60px;
+    width: 48px;
+    height: 48px;
   }
   .ring-gauge-pct {
-    font-size: 13.5px;
+    font-size: 12px;
   }
   .ring-gauge-sub {
-    font-size: 9.5px;
+    font-size: 9px;
   }
   .hero-goal-copy h3 {
-    font-size: 14px;
+    font-size: 13.5px;
+    line-height: 1.2;
   }
   .hero-goal-copy p {
-    font-size: 12px;
+    font-size: 11.5px;
     margin-top: 2px;
   }
   .hero-goal-copy > div {
-    margin-top: 4px !important;
+    margin-top: 0 !important;
+  }
+  .btn-primary {
+    box-shadow: none;
+  }
+  .step-pip.filled {
+    box-shadow: none;
+  }
+  .milestone-item.next-up {
+    box-shadow: none;
   }
   .kpi-card {
     padding: 13px 14px;

@@ -243,12 +243,12 @@
       <div class="stack-lg">
         <div class="hero-command">
           <div>
-            <div class="hero-eyebrow"><span class="status-dot ${totalTasks > 0 ? 'online' : 'unlocked'}"></span> Available Cash Balance</div>
-            <div class="hero-balance tabular">${cashParts.whole}<span class="cents">${cashParts.cents}</span></div>
+            <div class="hero-eyebrow"><span class="status-dot ${totalTasks > 0 ? 'online' : 'unlocked'}"></span> Cash Balance</div>
+            <div class="hero-balance tabular">${U.formatMoney(state.cash)}</div>
             <div class="hero-meta-row">
-              <span class="tag tag-blue tabular">${U.icon('award')} Lifetime: ${U.formatMoney(state.lifetimeEarnings)}</span>
-              <span class="tag tag-purple tabular">${U.icon('tasks')} Tasks: ${totalTasks}</span>
-              <span class="tag tag-amber tabular">${U.icon('flame')} Best Streak: ${bestStreak}</span>
+              <span class="tag tag-blue tabular">${U.icon('award')} Total: ${U.formatMoney(state.lifetimeEarnings)}</span>
+              <span class="tag tag-purple tabular">${U.icon('tasks')} Done: ${totalTasks}</span>
+              <span class="tag tag-amber tabular">${U.icon('flame')} Streak: ${bestStreak}</span>
             </div>
             <div class="hero-cta-row">
               <button type="button" class="btn btn-primary btn-lg" data-goto="${primaryView}">${U.escapeHtml(primaryLabel)} ${U.icon('arrowRight')}</button>
@@ -259,12 +259,11 @@
           <div class="hero-goal-panel">
             ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
             <div class="hero-goal-copy">
-              <h3>Level ${lvInfo.level}</h3>
-              <p>Need <strong>${formatWholeOrExact(lvInfo.remaining)}</strong></p>
-              <p class="tabular text-muted" style="font-size:12.5px;margin-top:2px;">${formatWholeOrExact(state.lifetimeEarnings)} / ${formatWholeOrExact(lvInfo.nextThreshold)}</p>
-              <div style="margin-top:8px;">
-                <span class="tag tag-green tabular">Auto · 2×</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h3>Level ${lvInfo.level}</h3>
+                <span class="tag tag-green tabular" style="padding:2px 8px;font-size:10.5px;">Auto · 2×</span>
               </div>
+              <p>Need <strong>${U.formatMoney(lvInfo.remaining)}</strong> · <span class="tabular text-muted">${U.formatCompactMoney(state.lifetimeEarnings)} / ${U.formatCompactMoney(lvInfo.nextThreshold)}</span></p>
             </div>
           </div>
         </div>
@@ -277,9 +276,9 @@
           </div>
 
           <div class="kpi-card" style="--kpi-accent: var(--blue-400)">
-            <div class="kpi-top"><span class="kpi-label">Current Level</span><span class="kpi-icon">${U.icon('award')}</span></div>
+            <div class="kpi-top"><span class="kpi-label">Level</span><span class="kpi-icon">${U.icon('award')}</span></div>
             <div class="kpi-value tabular">Lv ${lvInfo.level}</div>
-            <div class="kpi-meta tabular">${formatWholeOrExact(state.lifetimeEarnings)} / ${formatWholeOrExact(lvInfo.nextThreshold)}</div>
+            <div class="kpi-meta tabular">${U.formatCompactMoney(state.lifetimeEarnings)} / ${U.formatCompactMoney(lvInfo.nextThreshold)}</div>
           </div>
 
           <div class="kpi-card" style="--kpi-accent: var(--amber-400)">
