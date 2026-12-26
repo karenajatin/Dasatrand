@@ -89,8 +89,9 @@
 
   function createDefaultShoeState() {
     return {
-      spaceTier: 0, // 0 = none, 1..25
+      spaceTier: 0, // highest tier acquired (legacy compat)
       spaceMode: null, // 'rent' | 'buy' | null
+      spaces: {}, // { [tier]: { rent: count, buy: count } }
       electricity: false,
       wiring: false,
       autoPayElec: true,
@@ -191,8 +192,37 @@
     if (!Number.isFinite(Number(f.owedElec))) f.owedElec = 0;
     if (!Number.isFinite(Number(f.lastDailyDay))) f.lastDailyDay = 1;
     if (!Number.isFinite(Number(f.lastRentDay))) f.lastRentDay = 1;
+    if (!f.spaces || typeof f.spaces !== 'object') f.spaces = {};
+    if (f.spaceTier > 0 && Object.keys(f.spaces).length === 0) {
+      f.spaces[f.spaceTier] = {
+        rent: f.spaceMode === 'rent' ? 1 : 0,
+        buy: f.spaceMode === 'buy' ? 1 : 0
+      };
+    }
     syncMachineSlots(f);
     return f;
+  }
+
+  function getTotalSpaceCapacity(f) {
+    if (!f || !f.spaces) return { maxUnits: 0, maxEmployees: 0, totalCount: 0, rentTotal: 0 };
+    let maxUnits = 0;
+    let maxEmployees = 0;
+    let totalCount = 0;
+    let rentTotal = 0;
+    SPACE_TIERS.forEach((t) => {
+      const entry = f.spaces[t.tier];
+      if (!entry) return;
+      const bought = Math.max(0, Math.floor(Number(entry.buy) || 0));
+      const rented = Math.max(0, Math.floor(Number(entry.rent) || 0));
+      const count = bought + rented;
+      if (count > 0) {
+        maxUnits += count * t.maxMachines;
+        maxEmployees += count * t.maxEmployees;
+        totalCount += count;
+        rentTotal += rented * t.rentPerPeriod;
+      }
+    });
+    return { maxUnits, maxEmployees, totalCount, rentTotal };
   }
 
   function getUsedSpaceUnits(f) {
@@ -201,9 +231,17 @@
 
   function getResaleValue(f) {
     if (!f) return 0;
-    const space = getSpaceDef(f);
     let total = 0;
-    if (space && f.spaceMode === 'buy') total += Math.round(space.buyCost * 0.6);
+    if (f.spaces && typeof f.spaces === 'object') {
+      SPACE_TIERS.forEach((t) => {
+        const entry = f.spaces[t.tier];
+        const bought = entry ? Math.max(0, Math.floor(Number(entry.buy) || 0)) : 0;
+        if (bought > 0) total += Math.round(t.buyCost * bought * 0.6);
+      });
+    } else {
+      const space = getSpaceDef(f);
+      if (space && f.spaceMode === 'buy') total += Math.round(space.buyCost * 0.6);
+    }
     MACHINE_ORDER.forEach((id) => {
       const cnt = f.machines[id] || 0;
       for (let i = 0; i < cnt; i++) {
@@ -510,20 +548,17 @@
     const f = ensureShoe(app.state);
     const def = SPACE_TIERS[tier - 1];
     if (!def) return;
-    if (f.spaceTier > tier) return;
-    if (f.spaceTier === tier && f.spaceMode === 'buy') return;
-    if (f.spaceTier === tier && f.spaceMode === mode) return;
+    if (!f.spaces[tier]) f.spaces[tier] = { rent: 0, buy: 0 };
 
     const cost = mode === 'buy' ? def.buyCost : def.rentPerPeriod;
     const label = mode === 'buy' ? `Buy Shoe Space T${tier}` : `Rent Shoe Space T${tier}`;
     if (!spend(app.state, f, cost, label, def.name)) return;
-    f.spaceTier = tier;
-    f.spaceMode = mode;
-    if (mode === 'rent' && app.state.account) {
-      f.lastRentDay = C.getGameClock(app.state.account.createdAt).day;
+    f.spaces[tier][mode] = (f.spaces[tier][mode] || 0) + 1;
+    if (tier >= (f.spaceTier || 0)) {
+      f.spaceTier = tier;
+      f.spaceMode = mode;
     }
     U.playSound('success');
-    U.showToast(mode === 'buy' ? 'Space Bought' : 'Space Rented', `Tier ${tier} · ${def.name}`, 'success');
     app.onStateChanged();
   }
 
@@ -540,37 +575,24 @@
 
   function buyMachine(app, machineId) {
     const f = ensureShoe(app.state);
-    const space = getSpaceDef(f);
-    if (!space) {
-      U.showToast('No Space', 'Rent or buy space first', 'warning');
-      return;
-    }
+    const cap = getTotalSpaceCapacity(f);
+    if (cap.totalCount <= 0) return;
     const def = MACHINES[machineId];
     const usedUnits = getUsedSpaceUnits(f);
-    if (usedUnits + def.size > space.maxMachines) {
-      U.showToast('Space Full', `${def.name} needs ${def.size} units (${space.maxMachines - usedUnits} free)`, 'warning');
-      return;
-    }
+    if (usedUnits + def.size > cap.maxUnits) return;
     const owned = f.machines[machineId] || 0;
     const cost = getMachineCost(machineId, owned);
     if (!spend(app.state, f, cost, `Buy ${def.name}`, `Size ${def.size} unit${def.size > 1 ? 's' : ''}`)) return;
     f.machines[machineId] = owned + 1;
     U.playSound('success');
-    U.showToast('Machine Added', `${def.name} #${owned + 1}`, 'success');
     app.onStateChanged();
   }
 
   function hireEmployee(app) {
     const f = ensureShoe(app.state);
-    const space = getSpaceDef(f);
-    if (!space) {
-      U.showToast('No Space', 'Rent or buy space first', 'warning');
-      return;
-    }
-    if (f.employees.length >= space.maxEmployees) {
-      U.showToast('Space Full', `Max ${space.maxEmployees} employees`, 'warning');
-      return;
-    }
+    const cap = getTotalSpaceCapacity(f);
+    if (cap.totalCount <= 0) return;
+    if (f.employees.length >= cap.maxEmployees) return;
     const cost = getEmployeeHireCost();
     const idx = f.employees.length;
     const name = EMPLOYEE_NAMES[idx % EMPLOYEE_NAMES.length] + (idx >= EMPLOYEE_NAMES.length ? ` ${idx + 1}` : '');
@@ -786,33 +808,32 @@
       `;
     }).join('');
 
+    const cap = getTotalSpaceCapacity(f);
     const tiersHtml = SPACE_TIERS.map((t) => {
-      const isCurrent = f.spaceTier === t.tier;
-      const isLower = f.spaceTier > t.tier;
-      const isOwned = isCurrent && f.spaceMode === 'buy';
+      const entry = (f.spaces && f.spaces[t.tier]) || { rent: 0, buy: 0 };
+      const count = (entry.buy || 0) + (entry.rent || 0);
       return `
-        <div class="card" style="padding:12px;${isCurrent ? 'border-color:rgba(16,185,129,0.5);' : ''}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+        <div class="card" style="padding:12px;${count > 0 ? 'border-color:rgba(16,185,129,0.5);' : ''}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
             <strong style="font-size:13px;">T${t.tier} · ${t.name}</strong>
-            ${isCurrent ? `<span class="tag tag-green">${f.spaceMode === 'buy' ? 'Owned' : 'Rented'}</span>` : `<span class="tag tag-muted">${t.maxMachines} Machines · ${t.maxEmployees} Staff</span>`}
+            ${count > 0 ? `<span class="tag tag-green tabular">Owned ${entry.buy || 0} · Rented ${entry.rent || 0}</span>` : ''}
           </div>
-          ${isLower || isOwned
-            ? `<span class="text-muted" style="font-size:11px;">${isOwned ? 'Owned' : 'Unlocked'}</span>`
-            : `<div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-sm btn-secondary" data-shoe-space="${t.tier}:rent" ${state.cash < t.rentPerPeriod || (isCurrent && f.spaceMode === 'rent') ? 'disabled' : ''} style="flex:1;">
-                  Rent ${U.formatMoney(t.rentPerPeriod)}/6m
-                </button>
-                <button type="button" class="btn btn-sm btn-primary" data-shoe-space="${t.tier}:buy" ${state.cash < t.buyCost ? 'disabled' : ''} style="flex:1;">
-                  Buy ${U.formatMoney(t.buyCost)}
-                </button>
-              </div>`
-          }
+          <div class="text-muted" style="font-size:12px;margin-bottom:8px;">Capacity: ${t.maxMachines} machine units · ${t.maxEmployees} staff</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-secondary" data-shoe-space="${t.tier}:rent" ${state.cash < t.rentPerPeriod ? 'disabled' : ''} style="flex:1;">
+              Rent +1 · ${U.formatMoney(t.rentPerPeriod)}/6m
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" data-shoe-space="${t.tier}:buy" ${state.cash < t.buyCost ? 'disabled' : ''} style="flex:1;">
+              Buy +1 · ${U.formatMoney(t.buyCost)}
+            </button>
+          </div>
         </div>
       `;
     }).join('');
 
     return `
       <div class="stack-md">
+        <div class="tag tag-blue tabular" style="align-self:flex-start;">Total Capacity: ${cap.maxUnits} units · ${cap.maxEmployees} staff (${cap.totalCount} spaces)</div>
         <div class="grid-2">${infraHtml}</div>
         <div class="grid-2">${tiersHtml}</div>
       </div>
@@ -820,14 +841,15 @@
   }
 
   function renderMachines(state, f, r) {
-    const maxUnits = r.space ? r.space.maxMachines : 0;
+    const cap = getTotalSpaceCapacity(f);
+    const maxUnits = cap.maxUnits;
     const usedUnits = getUsedSpaceUnits(f);
     const cards = MACHINE_ORDER.map((id) => {
       const m = MACHINES[id];
       const owned = f.machines[id] || 0;
       const cost = getMachineCost(id, owned);
       const fits = usedUnits + m.size <= maxUnits;
-      const canBuy = r.space && fits && state.cash >= cost;
+      const canBuy = cap.totalCount > 0 && fits && state.cash >= cost;
       return `
         <div class="card stack-md" style="padding:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -882,9 +904,10 @@
   }
 
   function renderEmployees(state, f, r) {
-    const maxE = r.space ? r.space.maxEmployees : 0;
+    const cap = getTotalSpaceCapacity(f);
+    const maxE = cap.maxEmployees;
     const hireCost = getEmployeeHireCost();
-    const canHire = r.space && f.employees.length < maxE && state.cash >= hireCost;
+    const canHire = cap.totalCount > 0 && f.employees.length < maxE && state.cash >= hireCost;
     const now = Date.now();
 
     const listHtml = f.employees.length === 0
@@ -1111,6 +1134,7 @@
     getMachineCost,
     getEmployeeHireCost,
     getDailyElectricityCost,
+    getTotalSpaceCapacity,
     getUsedSpaceUnits,
     getResaleValue,
     liquidateShoe,

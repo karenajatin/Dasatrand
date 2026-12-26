@@ -173,6 +173,12 @@
 
   // Toast notification system
   function showToast(title, message, type) {
+    // Bottom popup notifications disabled per user preference
+    void title; void message; void type;
+    return;
+  }
+
+  function _unusedShowToast() {
     const container = document.getElementById('toast-container');
     if (!container) return;
     const tone = type || 'info';
