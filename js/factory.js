@@ -473,6 +473,7 @@
     }
 
     // 3b. Daily machine wear (-1%/working day, 100d renew, 0.5% breakdown chance)
+    const r = getRates(f);
     if (state.account && r && r.isRunning) {
       const clock = C.getGameClock(state.account.createdAt);
       f.machineSlots.forEach((slot) => {
@@ -498,7 +499,6 @@
     }
 
     // 4. Production Loop
-    const r = getRates(f);
     if (r.isRunning && r.unitsPerMin > 0) {
       f.progress = (Number(f.progress) || 0) + (r.unitsPerMin * Math.max(0, dtSec)) / 60;
       let makeCount = Math.floor(f.progress);
