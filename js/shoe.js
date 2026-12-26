@@ -79,9 +79,12 @@
   ];
   const EMPLOYEE_HIRE_COST = 120; // flat hire cost
   const EMPLOYEE_DAILY_SALARY = 200;
-  const DAILY_ELEC_PER_MACHINE = 25;
+  const ELEC_BASE_COST = 500;
+  const ELEC_PER_MACHINE = 100;
+  const ELEC_PER_EMPLOYEE = 20;
+  const MAX_UNPAID_ELEC_DAYS = 3;
 
-  let activeTab = 'space'; // 'space' | 'machines' | 'materials' | 'employees'
+  let activeTab = 'space'; // 'floor' | 'space' | 'machines' | 'materials' | 'employees'
 
   function createDefaultShoeState() {
     return {
@@ -89,8 +92,13 @@
       spaceMode: null, // 'rent' | 'buy' | null
       electricity: false,
       wiring: false,
+      powerOn: true,
+      unpaidElecDays: 0,
+      owedElec: 0,
+      sealed: false,
       machines: { cutting: 0, stitching: 0, soling: 0, finishing: 0 },
-      employees: [], // [{ id, name, skills: { cutting, stitching, soling, design }, training: { skill, endsAt } | null }]
+      machineSlots: [], // [{ id, num, type, assignedEmployeeId }]
+      employees: [], // [{ id, name, skills: { cutting, stitching, soling, design }, assignedMachineId, training }]
       materials: { basic: 0, standard: 0, premium: 0, luxury: 0 },
       activeMaterial: 'basic',
       shoeStock: 0,
@@ -108,6 +116,55 @@
     };
   }
 
+  function syncMachineSlots(f) {
+    if (!Array.isArray(f.machineSlots)) f.machineSlots = [];
+    MACHINE_ORDER.forEach((type) => {
+      const target = Math.max(0, Math.floor(Number(f.machines[type]) || 0));
+      const existing = f.machineSlots.filter((s) => s.type === type);
+      if (existing.length < target) {
+        const toAdd = target - existing.length;
+        for (let i = 0; i < toAdd; i++) {
+          const nextNum = f.machineSlots.length + 1;
+          f.machineSlots.push({
+            id: `sm_${type}_${Date.now().toString(36)}_${nextNum}_${Math.random().toString(36).slice(2, 5)}`,
+            num: nextNum,
+            type,
+            assignedEmployeeId: null
+          });
+        }
+      } else if (existing.length > target) {
+        const extraIds = new Set(existing.slice(target).map((s) => s.id));
+        existing.slice(target).forEach((s) => {
+          if (s.assignedEmployeeId) {
+            const emp = f.employees.find((e) => e.id === s.assignedEmployeeId);
+            if (emp) emp.assignedMachineId = null;
+          }
+        });
+        f.machineSlots = f.machineSlots.filter((s) => !extraIds.has(s.id));
+      }
+    });
+    const validSlots = new Set(f.machineSlots.map((s) => s.id));
+    const validEmps = new Set(f.employees.map((e) => e.id));
+    f.machineSlots.forEach((s, idx) => {
+      s.num = idx + 1;
+      if (s.assignedEmployeeId && !validEmps.has(s.assignedEmployeeId)) {
+        s.assignedEmployeeId = null;
+      }
+    });
+    f.employees.forEach((e) => {
+      if (e.assignedMachineId === undefined) e.assignedMachineId = null;
+      if (e.assignedMachineId && !validSlots.has(e.assignedMachineId)) {
+        e.assignedMachineId = null;
+      }
+      if (e.assignedMachineId) {
+        const slot = f.machineSlots.find((s) => s.id === e.assignedMachineId);
+        if (!slot || slot.assignedEmployeeId !== e.id) {
+          e.assignedMachineId = null;
+        }
+      }
+    });
+  }
+
   function ensureShoe(state) {
     if (!state.shoeFactory || typeof state.shoeFactory !== 'object') {
       state.shoeFactory = createDefaultShoeState();
@@ -123,9 +180,19 @@
       if (!Number.isFinite(Number(f.materials[id]))) f.materials[id] = 0;
     });
     if (!MATERIALS[f.activeMaterial]) f.activeMaterial = 'basic';
+    if (f.powerOn === undefined) f.powerOn = true;
+    if (f.sealed === undefined) f.sealed = false;
+    if (!Number.isFinite(Number(f.unpaidElecDays))) f.unpaidElecDays = 0;
+    if (!Number.isFinite(Number(f.owedElec))) f.owedElec = 0;
     if (!Number.isFinite(Number(f.lastDailyDay))) f.lastDailyDay = 1;
     if (!Number.isFinite(Number(f.lastRentDay))) f.lastRentDay = 1;
+    syncMachineSlots(f);
     return f;
+  }
+
+  function getDailyElectricityCost(f) {
+    if (!f || !f.electricity || f.spaceTier < 1) return 0;
+    return ELEC_BASE_COST + getTotalMachines(f) * ELEC_PER_MACHINE + f.employees.length * ELEC_PER_EMPLOYEE;
   }
 
   function getSpaceDef(f) {
@@ -183,49 +250,63 @@
     const space = getSpaceDef(f);
     const totalMachines = getTotalMachines(f);
     const allTypes = hasAllMachineTypes(f);
-    const activeEmployees = f.employees.filter((e) => !e.training);
     const mat = MATERIALS[f.activeMaterial] || MATERIALS.basic;
+    const powerActive = Boolean(f.electricity) && f.powerOn !== false && !f.sealed;
+
+    // Count actively staffed (assigned & NOT training) slots per stage
+    const activeByStage = { cutting: 0, stitching: 0, soling: 0, finishing: 0 };
+    const workingEmps = [];
+    let workingSlots = 0;
+    (f.machineSlots || []).forEach((slot) => {
+      if (!slot.assignedEmployeeId) return;
+      const emp = f.employees.find((e) => e.id === slot.assignedEmployeeId);
+      if (!emp || emp.training) return;
+      activeByStage[slot.type] = (activeByStage[slot.type] || 0) + 1;
+      workingSlots += 1;
+      workingEmps.push({ emp, stage: slot.type });
+    });
+
+    // Shoe 4-stage line requires at least 1 actively staffed machine in EACH stage
+    const allStagesStaffed = MACHINE_ORDER.every((id) => activeByStage[id] >= 1);
 
     const checks = {
       space: Boolean(space),
-      electricity: Boolean(f.electricity),
+      electricity: powerActive,
       wiring: Boolean(f.wiring),
       machines: allTypes,
-      employees: activeEmployees.length > 0,
+      employees: allStagesStaffed,
       materials: (f.materials[mat.id] || 0) >= 1
     };
 
-    const avgSkill = (key) => {
-      if (f.employees.length === 0) return 1;
-      const list = key === 'stitching' ? activeEmployees : f.employees;
+    const avgSkillFor = (key, stageFilter) => {
+      const list = stageFilter ? workingEmps.filter((x) => x.stage === stageFilter).map((x) => x.emp) : workingEmps.map((x) => x.emp);
       if (list.length === 0) return 1;
       return list.reduce((sum, e) => sum + ((e.skills && e.skills[key]) || 1), 0) / list.length;
     };
 
-    const cutLv = avgSkill('cutting');
-    const stitchLv = avgSkill('stitching');
-    const solingLv = avgSkill('soling');
-    const designLv = avgSkill('design');
+    const cutLv = avgSkillFor('cutting', 'cutting');
+    const stitchLv = avgSkillFor('stitching', 'stitching');
+    const solingLv = avgSkillFor('soling', 'soling');
+    const designLv = avgSkillFor('design', null);
 
-    // Production time = Base Time / (Effective Machine Count * Employee Skill Multiplier)
-    const minStageCount = Math.max(1, Math.min(...MACHINE_ORDER.map((id) => f.machines[id] || 0)));
-    const extraMachines = Math.max(0, totalMachines - minStageCount * 4);
-    const effectiveMachines = Math.max(1, minStageCount + extraMachines * 0.25);
+    // Production time = Base Time / (Effective Staffed Machines * Stitching Skill Multiplier)
+    const minStaffed = allStagesStaffed ? Math.min(...MACHINE_ORDER.map((id) => activeByStage[id])) : 0;
+    const extraStaffed = Math.max(0, workingSlots - minStaffed * 4);
+    const effectiveMachines = Math.max(1, minStaffed + extraStaffed * 0.25);
     const skillSpeedMult = 1 + (stitchLv - 1) * 0.15;
-    const prodTimeSec = allTypes && activeEmployees.length > 0
+    const prodTimeSec = allStagesStaffed
       ? Math.max(12, Math.round(TOTAL_BASE_SEC / (effectiveMachines * skillSpeedMult)))
       : TOTAL_BASE_SEC;
 
-    // Cutting skill reduces raw material waste (up to 35% refund/efficiency chance)
+    // Cutting reduces waste, Soling improves quality, Design boosts sell price
     const wasteSavePct = Math.min(35, Math.round((cutLv - 1) * 3.8));
-    // Soling improves quality multiplier, Design boosts sell price
     const qualityMult = 1 + (solingLv - 1) * 0.05;
     const designMult = 1 + (designLv - 1) * 0.08;
     const rawSellPrice = Math.round(BASE_PAIR_SELL_PRICE * mat.sellMult * qualityMult * designMult);
     const unitSellPrice = Math.max(1, Math.min(MAX_DAILY_INCOME, rawSellPrice));
 
     const dailySalary = f.employees.length * EMPLOYEE_DAILY_SALARY;
-    const dailyElectricity = f.electricity ? totalMachines * DAILY_ELEC_PER_MACHINE : 0;
+    const dailyElectricity = getDailyElectricityCost(f);
     const dailyOperatingCost = dailySalary + dailyElectricity;
 
     const isRunning = Object.values(checks).every(Boolean);
@@ -236,8 +317,11 @@
       mat,
       checks,
       isRunning,
+      powerActive,
       totalMachines,
-      activeEmployees: activeEmployees.length,
+      workingSlots,
+      idleEmployees: f.employees.filter((e) => !e.training && !e.assignedMachineId).length,
+      activeByStage,
       prodTimeSec,
       wasteSavePct,
       unitSellPrice,
@@ -290,23 +374,48 @@
 
     const clock = app.state.account ? C.getGameClock(app.state.account.createdAt) : { day: 1 };
 
-    // 2. Daily reset + daily electricity & salaries (10 real min = 1 game day)
+    // 2. Daily reset + daily electricity bill (with Power Cut & 3-day Seal) & salaries
     if (clock.day > f.lastDailyDay) {
-      const daysPassed = Math.min(30, clock.day - f.lastDailyDay);
+      const daysPassed = Math.min(3, clock.day - f.lastDailyDay);
       f.lastDailyDay = clock.day;
       f.dailyRevenue = 0;
       f.dailyExpenses = 0;
       const r0 = getRates(f);
-      const totalDailyCost = r0.dailyOperatingCost * daysPassed;
-      if (totalDailyCost > 0) {
-        const paid = Math.min(app.state.cash, totalDailyCost);
-        if (paid > 0) {
-          app.state.cash = C.roundMoney(app.state.cash - paid);
-          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + paid);
-          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + paid);
-          S.addLedgerEntry(app.state, 'upgrade', 'Shoe Daily Costs', `Salaries & power (${daysPassed}d)`, -paid);
+      const elecDue = r0.dailyElectricity * daysPassed;
+      const salDue = r0.dailySalary * daysPassed;
+
+      if (elecDue > 0) {
+        if (app.state.cash >= elecDue && !f.sealed) {
+          app.state.cash = C.roundMoney(app.state.cash - elecDue);
+          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + elecDue);
+          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + elecDue);
+          f.powerOn = true;
+          f.unpaidElecDays = 0;
+          f.owedElec = 0;
+          S.addLedgerEntry(app.state, 'upgrade', 'Shoe Electricity', `${daysPassed}d power`, -elecDue);
+        } else {
+          f.powerOn = false;
+          f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + daysPassed);
+          f.owedElec = C.roundMoney((f.owedElec || 0) + elecDue);
+          if (f.unpaidElecDays >= MAX_UNPAID_ELEC_DAYS) {
+            f.sealed = true;
+            U.showToast('Shoe Factory Sealed!', `Unpaid electricity ${MAX_UNPAID_ELEC_DAYS} days`, 'error');
+          } else {
+            U.showToast('Shoe Power Cut!', `Unpaid electricity (${f.unpaidElecDays}/${MAX_UNPAID_ELEC_DAYS}d)`, 'warning');
+          }
         }
         changed = true;
+      }
+
+      if (salDue > 0) {
+        const paidSal = Math.min(app.state.cash, salDue);
+        if (paidSal > 0) {
+          app.state.cash = C.roundMoney(app.state.cash - paidSal);
+          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + paidSal);
+          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + paidSal);
+          S.addLedgerEntry(app.state, 'upgrade', 'Shoe Salaries', `${daysPassed}d staff`, -paidSal);
+          changed = true;
+        }
       }
     }
 
@@ -469,13 +578,63 @@
     app.onStateChanged();
   }
 
+  function assignEmployeeToMachine(app, slotId, empId) {
+    const f = ensureShoe(app.state);
+    const slot = f.machineSlots.find((s) => s.id === slotId);
+    const emp = f.employees.find((e) => e.id === empId);
+    if (!slot || !emp) return;
+    if (emp.training) {
+      U.showToast('Busy', `${emp.name} is training`, 'warning');
+      return;
+    }
+    if (emp.assignedMachineId) {
+      const prev = f.machineSlots.find((s) => s.id === emp.assignedMachineId);
+      if (prev) prev.assignedEmployeeId = null;
+    }
+    if (slot.assignedEmployeeId) {
+      const oldE = f.employees.find((e) => e.id === slot.assignedEmployeeId);
+      if (oldE) oldE.assignedMachineId = null;
+    }
+    slot.assignedEmployeeId = emp.id;
+    emp.assignedMachineId = slot.id;
+    U.playSound('click');
+    U.showToast('Assigned', `${emp.name} → Machine #${slot.num}`, 'success');
+    app.onStateChanged();
+  }
+
+  function removeEmployeeFromMachine(app, slotId) {
+    const f = ensureShoe(app.state);
+    const slot = f.machineSlots.find((s) => s.id === slotId);
+    if (!slot || !slot.assignedEmployeeId) return;
+    const emp = f.employees.find((e) => e.id === slot.assignedEmployeeId);
+    if (emp) emp.assignedMachineId = null;
+    slot.assignedEmployeeId = null;
+    U.playSound('click');
+    U.showToast('Removed', `${emp ? emp.name : 'Staff'} is now Idle`, 'info');
+    app.onStateChanged();
+  }
+
+  function payElectricityBill(app) {
+    const f = ensureShoe(app.state);
+    const owed = Math.round(f.owedElec || 0);
+    if (owed <= 0) return;
+    if (!spend(app.state, f, owed, 'Shoe Electricity Arrears', 'Power restored')) return;
+    f.owedElec = 0;
+    f.unpaidElecDays = 0;
+    f.powerOn = true;
+    f.sealed = false;
+    U.playSound('success');
+    U.showToast('Power Restored', 'Shoe Company is open again!', 'success');
+    app.onStateChanged();
+  }
+
   function renderHeaderSummary(f, r) {
     const dailyProfit = C.roundMoney((f.dailyRevenue || 0) - (f.dailyExpenses || 0));
     const chips = [
       { label: 'Space', ok: r.checks.space, tab: 'space' },
       { label: 'Power', ok: r.checks.electricity && r.checks.wiring, tab: 'space' },
       { label: '4 Machines', ok: r.checks.machines, tab: 'machines' },
-      { label: 'Staff', ok: r.checks.employees, tab: 'employees' },
+      { label: '4 Stages Staffed', ok: r.checks.employees, tab: 'floor' },
       { label: 'Material', ok: r.checks.materials, tab: 'materials' }
     ].map((c) => `
       <button type="button" class="tag ${c.ok ? 'tag-green' : 'tag-amber'}" data-shoe-tab="${c.tab}" style="cursor:pointer;">
@@ -483,12 +642,24 @@
       </button>
     `).join('');
 
+    const powerBanner = f.sealed
+      ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(244,63,94,0.16);border:1px solid rgba(244,63,94,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:13px;font-weight:700;color:#fda4af;">Factory Sealed · Owed ${U.formatMoney(f.owedElec || 0)}</span>
+          <button type="button" class="btn btn-sm btn-danger" id="shoe-pay-elec-btn">Pay &amp; Reopen</button>
+        </div>`
+      : (!f.powerOn && (f.owedElec || 0) > 0)
+        ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:13px;font-weight:700;color:#fcd34d;">Power Cut (${f.unpaidElecDays}/${MAX_UNPAID_ELEC_DAYS}d) · Owed ${U.formatMoney(f.owedElec || 0)}</span>
+            <button type="button" class="btn btn-sm btn-primary" id="shoe-pay-elec-btn">Pay Bill</button>
+          </div>`
+        : '';
+
     return `
       <div class="card stack-md" style="padding:14px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:8px;">
             <strong style="font-size:16px;">Shoe Making Company</strong>
-            <span class="tag ${r.isRunning ? 'tag-green' : 'tag-amber'}">${r.isRunning ? r.stageInfo.stage : 'Idle'}</span>
+            <span class="tag ${f.sealed ? 'tag-red' : r.isRunning ? 'tag-green' : 'tag-amber'}">${f.sealed ? 'Sealed' : r.isRunning ? r.stageInfo.stage : 'Idle'}</span>
           </div>
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
             <input type="checkbox" id="shoe-autosell" ${f.autoSell ? 'checked' : ''} />
@@ -496,12 +667,14 @@
           </label>
         </div>
 
+        ${powerBanner}
+
         <div class="progress-bar" style="height:10px;">
           <div class="progress-fill" style="width:${r.isRunning ? r.stageInfo.pct : 0}%;transition:width 0.3s ease;"></div>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);" class="tabular">
           <span>${r.stageInfo.stage} · ${r.stageInfo.pct}% (${formatTrainTime(r.prodTimeSec)}/pair)</span>
-          <span>Pair: ${U.formatMoney(r.unitSellPrice)}</span>
+          <span>Power ${U.formatMoney(r.dailyElectricity)}/d · Pair ${U.formatMoney(r.unitSellPrice)}</span>
         </div>
 
         <div style="display:flex;gap:6px;flex-wrap:wrap;">${chips}</div>
@@ -690,17 +863,79 @@
     `;
   }
 
+  function renderFloor(state, f, r) {
+    const idleStaff = f.employees.filter((e) => !e.training && !e.assignedMachineId);
+    const slotCards = f.machineSlots.length === 0
+      ? `<div class="card empty-state">Buy machines first to assign craftsmen on the floor.</div>`
+      : f.machineSlots.map((slot) => {
+          const mDef = MACHINES[slot.type];
+          const assigned = slot.assignedEmployeeId ? f.employees.find((e) => e.id === slot.assignedEmployeeId) : null;
+          const isWorking = Boolean(assigned && !assigned.training && r.powerActive && (f.materials[r.mat.id] || 0) >= 1);
+          const statusTag = assigned
+            ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
+            : `<span class="tag tag-red">Empty</span>`;
+
+          const actionHtml = assigned
+            ? `<button type="button" class="btn btn-sm btn-secondary" data-shoe-unassign="${slot.id}">Remove Staff</button>`
+            : idleStaff.length > 0
+              ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <select class="select" data-shoe-assign-sel="${slot.id}" style="flex:1;min-width:110px;padding:6px 8px;font-size:12px;">
+                    ${idleStaff.map((e) => `<option value="${e.id}">${U.escapeHtml(e.name)}</option>`).join('')}
+                  </select>
+                  <button type="button" class="btn btn-sm btn-primary" data-shoe-assign="${slot.id}">Assign</button>
+                </div>`
+              : `<span class="text-muted" style="font-size:12px;">No idle staff</span>`;
+
+          return `
+            <div class="card stack-md" style="padding:14px;border-color:${isWorking ? 'rgba(16,185,129,0.5)' : 'var(--border-subtle)'};">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <div>
+                  <strong>Machine #${slot.num}</strong>
+                  <div style="font-size:12px;color:var(--text-secondary);">${mDef ? mDef.name : slot.type}</div>
+                </div>
+                ${statusTag}
+              </div>
+              <div style="font-size:13px;font-weight:600;color:${assigned ? 'var(--text-primary)' : 'var(--text-muted)'};">
+                ${assigned ? `Staff: ${U.escapeHtml(assigned.name)}` : 'Slot Empty · 0 output'}
+              </div>
+              ${actionHtml}
+            </div>
+          `;
+        }).join('');
+
+    const idleHtml = idleStaff.length === 0
+      ? `<span class="text-muted" style="font-size:12px;">All available staff are assigned.</span>`
+      : idleStaff.map((e) => `<span class="tag tag-amber">${U.escapeHtml(e.name)} (Idle)</span>`).join('');
+
+    return `
+      <div class="stack-md">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <span class="tag tag-green tabular">Active Slots: ${r.workingSlots}/${r.totalMachines}</span>
+          <span class="tag tag-amber tabular">Idle Staff: ${idleStaff.length}</span>
+          <span class="tag tag-blue tabular">Power/Day: ${U.formatMoney(r.dailyElectricity)}</span>
+        </div>
+        <div class="grid-2">${slotCards}</div>
+        <div class="card" style="padding:12px;">
+          <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">Idle Staff</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">${idleHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderHtml(app) {
     const f = ensureShoe(app.state);
     const r = getRates(f);
     const tabs = [
+      { id: 'floor', label: 'Floor' },
       { id: 'space', label: 'Space' },
       { id: 'machines', label: 'Machinery' },
       { id: 'materials', label: 'Raw Materials' },
       { id: 'employees', label: 'Employees' }
     ];
     let body = '';
-    if (activeTab === 'space') body = renderSpace(app.state, f);
+    if (activeTab === 'floor') body = renderFloor(app.state, f, r);
+    else if (activeTab === 'space') body = renderSpace(app.state, f);
     else if (activeTab === 'machines') body = renderMachines(app.state, f, r);
     else if (activeTab === 'materials') body = renderMaterials(app.state, f);
     else if (activeTab === 'employees') body = renderEmployees(app.state, f, r);
@@ -722,6 +957,18 @@
         activeTab = b.getAttribute('data-shoe-tab');
         app.renderActiveView();
       });
+    });
+    const payElec = container.querySelector('#shoe-pay-elec-btn');
+    if (payElec) payElec.addEventListener('click', () => payElectricityBill(app));
+    container.querySelectorAll('[data-shoe-assign]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const slotId = b.getAttribute('data-shoe-assign');
+        const sel = container.querySelector(`[data-shoe-assign-sel="${slotId}"]`);
+        if (sel && sel.value) assignEmployeeToMachine(app, slotId, sel.value);
+      });
+    });
+    container.querySelectorAll('[data-shoe-unassign]').forEach((b) => {
+      b.addEventListener('click', () => removeEmployeeFromMachine(app, b.getAttribute('data-shoe-unassign')));
     });
     const auto = container.querySelector('#shoe-autosell');
     if (auto) auto.addEventListener('change', () => {
@@ -783,8 +1030,12 @@
     ensureShoe,
     getMachineCost,
     getEmployeeHireCost,
+    getDailyElectricityCost,
     getSkillTrainSec,
     getRates,
+    assignEmployeeToMachine,
+    removeEmployeeFromMachine,
+    payElectricityBill,
     tick,
     renderHtml,
     bindEvents,
