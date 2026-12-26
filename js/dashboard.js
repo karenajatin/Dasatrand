@@ -250,6 +250,23 @@
           </button>
         </div>
 
+        <!-- Global Collateral Loan Card (above Business / Stocks / Real Estate / Finance) -->
+        ${(() => {
+          const loans = Array.isArray(state.loans) ? state.loans : [];
+          const totalOwed = loans.reduce((sum, l) => sum + Math.round(l.totalDue || 0), 0);
+          return `
+            <div class="card" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:${loans.length > 0 ? 'rgba(245,158,11,0.45)' : 'var(--border-subtle)'};">
+              <div>
+                <strong style="font-size:14px;">Get Loan</strong>
+                <div class="text-muted" style="font-size:12px;">${loans.length > 0 ? `${loans.length} active · Due ${U.formatMoney(totalOwed)}` : 'Pledge Business, Stocks or Real Estate (60% · +10% · 30d)'}</div>
+              </div>
+              <button type="button" class="btn btn-sm ${loans.length > 0 ? 'btn-secondary' : 'btn-primary'}" id="dash-get-loan-btn">
+                ${loans.length > 0 ? 'Manage Loans' : 'Get Loan'}
+              </button>
+            </div>
+          `;
+        })()}
+
         <!-- 4 Highlighted Empire Modules (2x2 Grid above Growth Graph) -->
         <div class="empire-hub-grid" aria-label="Main modules">
           <button type="button" class="empire-hub-btn hub-business" data-hub="Business">
@@ -294,6 +311,9 @@
     container.querySelectorAll('[data-goto]').forEach((btn) => {
       btn.addEventListener('click', () => app.navigate(btn.getAttribute('data-goto')));
     });
+
+    const dashLoanBtn = container.querySelector('#dash-get-loan-btn');
+    if (dashLoanBtn) dashLoanBtn.addEventListener('click', () => app.showLoanModal());
 
     container.querySelectorAll('[data-hub]').forEach((btn) => {
       btn.addEventListener('click', () => {

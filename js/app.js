@@ -329,24 +329,10 @@
         return scoreB - scoreA;
       });
 
-      // Business button hub (Get Loan above Business buttons + sorted active/earning cards)
+      // Business button hub (sorted active/earning cards; Loan button lives on main Dashboard)
       if (!this.activeBusiness) {
-        const loans = Array.isArray(this.state.loans) ? this.state.loans : [];
-        const totalOwed = loans.reduce((sum, l) => sum + Math.round(l.totalDue || 0), 0);
-        const loanBarHtml = `
-          <div class="card" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:${loans.length > 0 ? 'rgba(245,158,11,0.45)' : 'var(--border-subtle)'};">
-            <div>
-              <strong style="font-size:14px;">Business Loans</strong>
-              <div class="text-muted" style="font-size:12px;">${loans.length > 0 ? `${loans.length} active · Due ${U.formatMoney(totalOwed)}` : 'Borrow up to 60% against factory collateral'}</div>
-            </div>
-            <button type="button" class="btn btn-sm ${loans.length > 0 ? 'btn-secondary' : 'btn-primary'}" id="biz-get-loan-btn">
-              ${loans.length > 0 ? 'Manage Loans' : 'Get Loan'}
-            </button>
-          </div>
-        `;
         container.innerHTML = `
           <div class="stack-md">
-            ${loanBarHtml}
             <div class="grid-2" style="gap:12px;">
               ${businesses.map((biz) => {
                 const badge = biz.isRunning
@@ -376,8 +362,6 @@
             </div>
           </div>
         `;
-        const loanBtn = container.querySelector('#biz-get-loan-btn');
-        if (loanBtn) loanBtn.addEventListener('click', () => this.showLoanModal());
         container.querySelectorAll('[data-biz-open]').forEach((btn) => {
           btn.addEventListener('click', () => {
             this.activeBusiness = btn.getAttribute('data-biz-open');
@@ -474,8 +458,8 @@
       const cf = global.DTFactory ? global.DTFactory.ensureFactory(this.state) : null;
       const sf = global.DTShoe ? global.DTShoe.ensureShoe(this.state) : null;
       const options = [
-        { id: 'cloth', name: 'Cloth Factory', val: global.DTFactory ? global.DTFactory.getResaleValue(cf) : 0 },
-        { id: 'shoe', name: 'Shoe Company', val: global.DTShoe ? global.DTShoe.getResaleValue(sf) : 0 }
+        { id: 'cloth', name: 'Cloth Factory (Space & Machines)', val: global.DTFactory ? global.DTFactory.getResaleValue(cf) : 0 },
+        { id: 'shoe', name: 'Shoe Company (Space & Machines)', val: global.DTShoe ? global.DTShoe.getResaleValue(sf) : 0 }
       ].filter((o) => o.val >= 100 && !pledged.has(o.id));
 
       const activeHtml = this.state.loans.length === 0
@@ -528,7 +512,8 @@
               ${activeHtml}
             </div>
             <div class="stack-md">
-              <strong style="font-size:13px;">Borrow Against Property (60% · +10% interest · 30 days)</strong>
+              <strong style="font-size:13px;">Borrow Against Assets (60% · +10% interest · 30 days)</strong>
+              <div class="text-muted" style="font-size:11px;">Stocks &amp; Real Estate collateral unlock automatically when those modules are added.</div>
               ${borrowHtml}
             </div>
           </div>
