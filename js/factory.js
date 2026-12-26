@@ -690,6 +690,7 @@
     ensureFactory,
     getMachineCost,
     getTailorHireCost,
+    getRates,
     tick,
     render
   };

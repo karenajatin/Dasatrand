@@ -23,7 +23,7 @@
   const app = {
     state: null,
     activeView: 'dashboard',
-    activeBusiness: 'cloth',
+    activeBusiness: null,
     saveInterval: null,
     lastKnownLevel: 0,
 
@@ -255,6 +255,7 @@
       const skipHistory = opts && opts.skipHistory;
       if (viewId !== this.activeView) global.DTTasks.clearTimers();
       if (viewId === 'tasks' && !skipHistory) global.DTTasks.closeMobileTask();
+      if (viewId === 'business' && !skipHistory) this.activeBusiness = null;
       this.activeView = viewId;
 
       if (!skipHistory && window.history && window.history.pushState) {
@@ -292,15 +293,107 @@
     renderBusinessView() {
       const container = document.getElementById('view-business');
       if (!container) return;
-      const isCloth = this.activeBusiness !== 'shoe';
-      const barHtml = `
-        <div class="filter-bar" style="margin-bottom:14px;">
-          <button type="button" class="filter-pill ${isCloth ? 'active' : ''}" data-biz-switch="cloth">Cloth Factory</button>
-          <button type="button" class="filter-pill ${!isCloth ? 'active' : ''}" data-biz-switch="shoe">Shoe Company</button>
+
+      const cf = global.DTFactory ? global.DTFactory.ensureFactory(this.state) : null;
+      const cr = cf ? global.DTFactory.getRates(cf) : { isRunning: false };
+      const sf = global.DTShoe ? global.DTShoe.ensureShoe(this.state) : null;
+      const sr = sf ? global.DTShoe.getRates(sf) : { isRunning: false };
+
+      const businesses = [
+        {
+          id: 'cloth',
+          name: 'Cloth Factory',
+          sub: '22 tiers · Tailors & Looms',
+          icon: 'layers',
+          accent: '#10b981',
+          isRunning: Boolean(cr.isRunning),
+          revenue: Number(cf && cf.totalRevenue) || 0,
+          started: Boolean(cf && (cf.spaceTier > 0 || (cf.totalRevenue || 0) > 0))
+        },
+        {
+          id: 'shoe',
+          name: 'Shoe Company',
+          sub: '25 tiers · 4-Stage Line',
+          icon: 'briefcase',
+          accent: '#38bdf8',
+          isRunning: Boolean(sr.isRunning),
+          revenue: Number(sf && sf.totalRevenue) || 0,
+          started: Boolean(sf && (sf.spaceTier > 0 || (sf.totalRevenue || 0) > 0))
+        }
+      ];
+
+      // Active / earning businesses always stay first at the top
+      businesses.sort((a, b) => {
+        const scoreA = (a.isRunning ? 1000000000000 : 0) + (a.started ? 1000000000 : 0) + a.revenue;
+        const scoreB = (b.isRunning ? 1000000000000 : 0) + (b.started ? 1000000000 : 0) + b.revenue;
+        return scoreB - scoreA;
+      });
+
+      // Business button hub (click a business button to open it)
+      if (!this.activeBusiness) {
+        container.innerHTML = `
+          <div class="stack-md">
+            <div class="grid-2" style="gap:12px;">
+              ${businesses.map((biz) => {
+                const badge = biz.isRunning
+                  ? `<span class="tag tag-green">Active</span>`
+                  : biz.revenue > 0
+                    ? `<span class="tag tag-blue">Earning</span>`
+                    : biz.started
+                      ? `<span class="tag tag-amber">Setup</span>`
+                      : `<span class="tag tag-muted">Start</span>`;
+                return `
+                  <button type="button" class="card" data-biz-open="${biz.id}" style="text-align:left;cursor:pointer;padding:16px;display:flex;flex-direction:column;gap:12px;border-color:${biz.isRunning ? 'rgba(16,185,129,0.55)' : 'var(--border-subtle)'};">
+                    <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+                      <span class="kpi-icon ${biz.isRunning ? 'green' : 'blue'}" style="width:40px;height:40px;">${U.icon(biz.icon)}</span>
+                      ${badge}
+                    </div>
+                    <div>
+                      <div style="font-size:16px;font-weight:800;color:var(--text-primary);">${biz.name}</div>
+                      <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${biz.sub}</div>
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;width:100%;padding-top:8px;border-top:1px solid var(--border-subtle);font-size:12px;">
+                      <span class="text-muted">Earned</span>
+                      <strong class="tabular" style="color:${biz.revenue > 0 ? 'var(--accent-green)' : 'var(--text-primary)'};">${U.formatMoney(biz.revenue)}</strong>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+        container.querySelectorAll('[data-biz-open]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.activeBusiness = btn.getAttribute('data-biz-open');
+            this.renderBusinessView();
+            window.scrollTo(0, 0);
+          });
+        });
+        return;
+      }
+
+      const isCloth = this.activeBusiness === 'cloth';
+      container.innerHTML = `
+        <div class="stack-md">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-secondary" id="biz-back-btn">← Businesses</button>
+            <div class="filter-bar">
+              ${businesses.map((biz) => `
+                <button type="button" class="filter-pill ${this.activeBusiness === biz.id ? 'active' : ''}" data-biz-switch="${biz.id}">
+                  ${biz.isRunning ? '● ' : ''}${biz.name}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+          <div id="biz-content"></div>
         </div>
-        <div id="biz-content"></div>
       `;
-      container.innerHTML = barHtml;
+
+      const backBtn = container.querySelector('#biz-back-btn');
+      if (backBtn) backBtn.addEventListener('click', () => {
+        this.activeBusiness = null;
+        this.renderBusinessView();
+      });
       container.querySelectorAll('[data-biz-switch]').forEach((b) => {
         b.addEventListener('click', () => {
           this.activeBusiness = b.getAttribute('data-biz-switch');
@@ -310,7 +403,6 @@
 
       const inner = container.querySelector('#biz-content');
       if (isCloth && global.DTFactory) {
-        // Render cloth factory into inner container
         const oldId = container.id;
         container.id = 'view-business-outer';
         inner.id = 'view-business';
