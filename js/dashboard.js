@@ -1,5 +1,5 @@
 /* ==========================================================================
-   DASATREND — Executive Dashboard (Hero, Goal Ring, Growth & Task Breakdown)
+   DASATREND — Dashboard (Animated Cash Card, Separate Actions, Level Ring)
    ========================================================================== */
 
 (function (global) {
@@ -75,7 +75,7 @@
     const endLbl = pts.length <= 1 ? 'Now' : U.formatTime(data[data.length - 1].t);
 
     return `
-      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Growth chart of lifetime earnings and cash balance">
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Growth chart">
         <defs>
           <linearGradient id="dtAreaGreen" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#10b981" stop-opacity="0.38" />
@@ -175,57 +175,16 @@
     return false;
   }
 
-  function splitMoney(amount) {
-    const formatted = U.formatMoney(amount);
-    const dot = formatted.indexOf('.');
-    if (dot === -1) return { whole: formatted, cents: '' };
-    return { whole: formatted.slice(0, dot), cents: formatted.slice(dot) };
-  }
-
-  function formatWholeOrExact(amount) {
-    const n = Number(amount) || 0;
-    if (n >= 1000) return U.formatCompactMoney(n);
-    if (Math.abs(n - Math.round(n)) < 0.005) return `$${Math.round(n)}`;
-    return `$${Math.round(n)}`;
-  }
-
   function render(app) {
     const container = document.getElementById('view-dashboard');
     if (!container) return;
     const state = app.state;
 
     const totalTasks = S.getTotalTasksCompleted(state);
-    const bestStreak = S.getBestStreak(state);
     const affordableUpgrades = global.DTUpgrades.countAffordable(state);
     const totalTaskEarned = Math.max(1, state.taskIncome);
-    const cashParts = splitMoney(state.cash);
-
-    // Automatic Player Level (Lv 1 at $100, Lv 2 at $200, Lv 3 at $400 — x2 every level)
     const lvInfo = C.getPlayerLevelInfo(state.lifetimeEarnings);
     const lvColor = lvInfo.level > 0 ? '#34d399' : '#fbbf24';
-
-    const primaryLabel = 'Open Task Center';
-    const primaryView = 'tasks';
-
-    // Milestones with highlighted active NEXT step
-    let foundNext = false;
-    let doneCount = 0;
-    const milestonesHtml = C.MILESTONES.map((m, idx) => {
-      const done = isMilestoneComplete(state, m);
-      if (done) doneCount += 1;
-      const isNext = !done && !foundNext;
-      if (isNext) foundNext = true;
-      return `
-        <div class="milestone-item ${done ? 'done' : isNext ? 'next-up' : ''}">
-          <div class="milestone-check">${done ? U.icon('check') : idx + 1}</div>
-          <div>
-            <div class="milestone-title">${U.escapeHtml(m.label)}</div>
-            <div class="milestone-desc">${U.escapeHtml(m.desc)}</div>
-          </div>
-        </div>
-      `;
-    }).join('');
-    const milestonePct = Math.round((doneCount / C.MILESTONES.length) * 100);
 
     const breakdownRows = C.TASK_ORDER.map((id) => {
       const def = C.TASK_DEPARTMENTS[id];
@@ -241,34 +200,55 @@
 
     container.innerHTML = `
       <div class="stack-lg">
-        <div class="hero-command">
-          <div>
-            <div class="hero-eyebrow"><span class="status-dot ${totalTasks > 0 ? 'online' : 'unlocked'}"></span> Cash Balance</div>
-            <div class="hero-balance tabular">${U.formatMoney(state.cash)}</div>
-            <div class="hero-meta-row">
-              <span class="tag tag-blue tabular">${U.icon('award')} Total: ${U.formatMoney(state.lifetimeEarnings)}</span>
-              <span class="tag tag-purple tabular">${U.icon('tasks')} Done: ${totalTasks}</span>
-              <span class="tag tag-amber tabular">${U.icon('flame')} Streak: ${bestStreak}</span>
-            </div>
-            <div class="hero-cta-row">
-              <button type="button" class="btn btn-primary btn-lg" data-goto="${primaryView}">${U.escapeHtml(primaryLabel)} ${U.icon('arrowRight')}</button>
-              <button type="button" class="btn btn-secondary btn-lg" data-goto="upgrades">${U.icon('upgrades')} Upgrades${affordableUpgrades > 0 ? ` (${affordableUpgrades})` : ''}</button>
-            </div>
+        <!-- Redesigned Animated Cash Balance Card -->
+        <div class="cash-hero-card">
+          <div class="cash-hero-sheen" aria-hidden="true"></div>
+          <div class="cash-hero-top">
+            <span class="cash-hero-badge">
+              <span class="cash-pulse-dot" aria-hidden="true"></span>
+              Cash Balance
+            </span>
+            <span class="cash-chip-icon" aria-hidden="true">${U.icon('wallet')}</span>
           </div>
-
-          <div class="hero-goal-panel">
-            ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
-            <div class="hero-goal-copy">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <h3>Level ${lvInfo.level}</h3>
-                <span class="tag tag-green tabular" style="padding:2px 8px;font-size:10.5px;">Auto · 2×</span>
-              </div>
-              <p>Need <strong>${U.formatMoney(lvInfo.remaining)}</strong> · <span class="tabular text-muted">${U.formatCompactMoney(state.lifetimeEarnings)} / ${U.formatCompactMoney(lvInfo.nextThreshold)}</span></p>
+          <div class="cash-hero-amount tabular">${U.formatMoney(state.cash)}</div>
+          <div class="cash-hero-foot">
+            <div class="cash-stat-chip">
+              <span class="cash-stat-lbl">Total Earned</span>
+              <strong class="tabular">${U.formatMoney(state.lifetimeEarnings)}</strong>
+            </div>
+            <div class="cash-stat-divider" aria-hidden="true"></div>
+            <div class="cash-stat-chip">
+              <span class="cash-stat-lbl">Tasks Done</span>
+              <strong class="tabular">${totalTasks}</strong>
             </div>
           </div>
         </div>
 
-        <div class="grid-kpi-3">
+        <!-- Separate Action Buttons Below Cash Card -->
+        <div class="dash-action-row">
+          <button type="button" class="btn btn-primary btn-lg dash-action-btn" data-goto="tasks">
+            ${U.icon('tasks')} Open Task Center
+          </button>
+          <button type="button" class="btn btn-secondary btn-lg dash-action-btn" data-goto="upgrades">
+            ${U.icon('upgrades')} Upgrades${affordableUpgrades > 0 ? ` (${affordableUpgrades})` : ''}
+          </button>
+        </div>
+
+        <!-- Restored Comfortable Level Card -->
+        <div class="hero-goal-panel level-card-standalone">
+          ${buildLevelRingSvg(lvInfo.level, lvInfo.progressPct, lvColor)}
+          <div class="hero-goal-copy">
+            <h3>Level ${lvInfo.level}</h3>
+            <p>Need <strong>${U.formatMoney(lvInfo.remaining)}</strong></p>
+            <p class="tabular text-muted" style="font-size:12.5px;margin-top:2px;">${U.formatMoney(state.lifetimeEarnings)} / ${U.formatMoney(lvInfo.nextThreshold)}</p>
+            <div style="margin-top:8px;">
+              <span class="tag tag-green tabular">Auto · 2×</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Clean 2-Card Summary Row -->
+        <div class="grid-2">
           <div class="kpi-card" style="--kpi-accent: var(--green-400)">
             <div class="kpi-top"><span class="kpi-label">Task Income</span><span class="kpi-icon">${U.icon('dollar')}</span></div>
             <div class="kpi-value tabular">${U.formatMoney(state.taskIncome)}</div>
@@ -276,18 +256,13 @@
           </div>
 
           <div class="kpi-card" style="--kpi-accent: var(--blue-400)">
-            <div class="kpi-top"><span class="kpi-label">Level</span><span class="kpi-icon">${U.icon('award')}</span></div>
+            <div class="kpi-top"><span class="kpi-label">Current Level</span><span class="kpi-icon">${U.icon('award')}</span></div>
             <div class="kpi-value tabular">Lv ${lvInfo.level}</div>
-            <div class="kpi-meta tabular">${U.formatCompactMoney(state.lifetimeEarnings)} / ${U.formatCompactMoney(lvInfo.nextThreshold)}</div>
-          </div>
-
-          <div class="kpi-card" style="--kpi-accent: var(--amber-400)">
-            <div class="kpi-top"><span class="kpi-label">Best Streak</span><span class="kpi-icon">${U.icon('flame')}</span></div>
-            <div class="kpi-value tabular">${bestStreak}</div>
-            <div class="kpi-meta">+5% / 3 streak</div>
+            <div class="kpi-meta tabular">${U.formatMoney(state.lifetimeEarnings)} / ${U.formatMoney(lvInfo.nextThreshold)}</div>
           </div>
         </div>
 
+        <!-- Growth & Breakdown -->
         <div class="grid-2-uneven">
           <div class="card">
             <div class="card-header">
@@ -304,15 +279,6 @@
             <div class="donut-wrap">${buildTaskDonutSvg(state)}</div>
             <div class="breakdown-list">${breakdownRows}</div>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h3 class="card-title">${U.icon('award')} Milestones</h3>
-            <span class="tag tag-green tabular">${doneCount} / ${C.MILESTONES.length} (${milestonePct}%)</span>
-          </div>
-          <div class="progress-bar milestone-track-bar"><div class="progress-fill" style="width:${milestonePct}%"></div></div>
-          <div class="milestone-grid">${milestonesHtml}</div>
         </div>
       </div>
     `;

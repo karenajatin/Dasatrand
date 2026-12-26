@@ -154,6 +154,18 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   100% { background-position: 200% 0; }
 }
 
+@keyframes cashCardSheen {
+  0% { transform: translateX(-120%) skewX(-18deg); opacity: 0; }
+  18% { opacity: 0.45; }
+  45% { transform: translateX(220%) skewX(-18deg); opacity: 0; }
+  100% { transform: translateX(220%) skewX(-18deg); opacity: 0; }
+}
+
+@keyframes cashGlowPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
 @keyframes shake {
   0%, 100% { transform: translateX(0); }
   22% { transform: translateX(-6px); }
