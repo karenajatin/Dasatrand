@@ -21,16 +21,19 @@
     'Mega Facility', 'Global Textile Empire'
   ];
 
-  const BILLING_PERIOD_DAYS = 180; // 6 months (1 day = 10 real min)
+  const SPACE_BUY_PRICES = [
+    100, 200, 300, 450, 680, 1000, 1500, 2300, 3400, 5100, 7700,
+    12000, 17000, 26000, 39000, 58000, 88000, 130000, 200000, 300000, 440000, 670000
+  ];
+
+  const BILLING_PERIOD_DAYS = 30; // Monthly billing (1 game month = 30 game days = 5 real hours)
 
   const SPACE_TIERS = SPACE_NAMES.map((name, i) => {
     const tier = i + 1;
     const maxMachines = Math.min(90, 1 + i * 2 + Math.floor(i * i * 0.12));
     const maxTailors = Math.min(95, 1 + i * 2 + Math.floor(i * i * 0.14));
-    // Price scales fairly with actual capacity (small bulk discount per tier, never cheaper than smaller tiers)
-    const costPerUnit = Math.max(60, Math.round(100 * Math.pow(0.97, i)));
-    const buyCost = Math.round(maxMachines * costPerUnit);
-    const rentPerPeriod = Math.max(25, Math.round(buyCost * 0.25)); // per 6 months (180 days)
+    const buyCost = SPACE_BUY_PRICES[i];
+    const rentPerPeriod = Math.round(buyCost * 0.08); // 8% per game month
     return { tier, name, buyCost, rentPerPeriod, maxMachines, maxTailors };
   });
 
@@ -39,21 +42,21 @@
     wiring: { id: 'wiring', name: 'Basic Wiring', cost: 40, icon: 'cpu' }
   };
 
-  // Modular machinery (Next Cost = Base * 1.15^Owned; bigger machines take more space units)
+  // Modular machinery (Next Cost = Base * 1.15^Owned; unlocks by tier)
   const MACHINES = {
-    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.15, speedPerMin: 2, size: 1, icon: 'edit' },
-    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 260, growth: 1.15, speedPerMin: 7, size: 2, icon: 'settings' },
-    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 900, growth: 1.15, speedPerMin: 22, size: 4, icon: 'layers' }
+    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.15, speedPerMin: 4, size: 1, unlockTier: 1, elecPerMonth: 150, trainMult: 1, icon: 'edit' },
+    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 1200, growth: 1.15, speedPerMin: 14, size: 2, unlockTier: 3, elecPerMonth: 500, trainMult: 3.5, icon: 'settings' },
+    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 12000, growth: 1.15, speedPerMin: 44, size: 4, unlockTier: 7, elecPerMonth: 1500, trainMult: 11, icon: 'layers' }
   };
   const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
-  const ELEC_BILL_DAYS = 30; // Monthly electricity bill (30 game days)
+  const ELEC_BILL_DAYS = 30; // Monthly electricity rate basis (charged 1/30 daily while working)
 
-  // 4 raw material tiers (Arcade ratio: sell value comfortably outpaces sink ~1.2–1.3x)
+  // 4 raw material tiers with unlock requirements
   const MATERIALS = {
-    cotton: { id: 'cotton', name: 'Basic Cotton', buyCost: 4, sellValue: 7, qualityLabel: 'Standard', accent: '#94a3b8' },
-    combed: { id: 'combed', name: 'Combed Cotton', buyCost: 9, sellValue: 16, qualityLabel: 'Fine', accent: '#38bdf8' },
-    silk: { id: 'silk', name: 'Silk Blend', buyCost: 20, sellValue: 36, qualityLabel: 'Premium', accent: '#a78bfa' },
-    royal: { id: 'royal', name: 'Royal Fabric', buyCost: 45, sellValue: 82, qualityLabel: 'Luxury', accent: '#fbbf24' }
+    cotton: { id: 'cotton', name: 'Basic Cotton', buyCost: 4, sellValue: 7, unlockTier: 1, unlockCost: 0, qualityLabel: 'Standard', accent: '#94a3b8' },
+    combed: { id: 'combed', name: 'Combed Cotton', buyCost: 9, sellValue: 14, unlockTier: 4, unlockCost: 3000, qualityLabel: 'Fine', accent: '#38bdf8' },
+    silk: { id: 'silk', name: 'Silk Blend', buyCost: 20, sellValue: 28, unlockTier: 9, unlockCost: 60000, qualityLabel: 'Premium', accent: '#a78bfa' },
+    royal: { id: 'royal', name: 'Royal Fabric', buyCost: 45, sellValue: 58, unlockTier: 14, unlockCost: 1000000, qualityLabel: 'Luxury', accent: '#fbbf24' }
   };
   const MATERIAL_ORDER = ['cotton', 'combed', 'silk', 'royal'];
 
@@ -62,15 +65,12 @@
     'Dev', 'Riya', 'Karan', 'Isha', 'Arjun', 'Kavya', 'Siddharth', 'Tara'
   ];
   const TAILOR_BASE_COST = 0; // Free to hire — paid monthly salary instead
-  const TAILOR_WAGE_PER_MONTH = 200; // billed every 30 game days (1 game month)
+  const TAILOR_WAGE_PER_MONTH = 200; // billed 1/30 daily while working
   const MAX_SKILL_LEVEL = 10;
 
-  let activeTab = 'overview'; // 'overview' | 'space' | 'machines' | 'tailors' | 'materials'
+  let activeTab = 'overview'; // 'overview' | 'floor' | 'space' | 'machines' | 'tailors' | 'materials'
 
-  const ELEC_BASE_COST = 500;
-  const ELEC_PER_MACHINE = 100;
-  const ELEC_PER_TAILOR = 20;
-  const MAX_UNPAID_ELEC_DAYS = 3;
+  const ELEC_BASE_COST = 100; // Base $100/month + per-machine electricity (no per-tailor fee, no factory seal)
 
   function createDefaultFactoryState() {
     return {
@@ -231,24 +231,24 @@
     if (!f) return 0;
     const day = Number.isFinite(Number(currentDay)) ? Number(currentDay) : (f.lastElecDay || 1);
     let total = 0;
-    // Land appreciates +1% per game day owned (e.g. 5 days = 105%)
+    // Land appreciates +1% per game month (30 days), capped at +25%, resale = 80% * appreciation
     if (Array.isArray(f.spaceLots) && f.spaceLots.length > 0) {
       f.spaceLots.forEach((lot) => {
-        const daysOwned = Math.max(0, day - (lot.boughtDay || day));
-        total += Math.round((lot.buyCost || 0) * (100 + daysOwned) / 100);
+        const monthsOwned = Math.min(25, Math.floor(Math.max(0, day - (lot.boughtDay || day)) / 30));
+        total += Math.round((lot.buyCost || 0) * 0.8 * (100 + monthsOwned) / 100);
       });
     } else if (f.spaces && typeof f.spaces === 'object') {
       SPACE_TIERS.forEach((t) => {
         const entry = f.spaces[t.tier];
         const bought = entry ? Math.max(0, Math.floor(Number(entry.buy) || 0)) : 0;
-        if (bought > 0) total += Math.round(t.buyCost * bought);
+        if (bought > 0) total += Math.round(t.buyCost * bought * 0.8);
       });
     }
-    // Machines depreciate -1% per working game day (min 10% floor)
+    // Machines depreciate -1% per working game day (min 40% floor)
     if (Array.isArray(f.machineSlots) && f.machineSlots.length > 0) {
       f.machineSlots.forEach((slot) => {
         const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 0;
-        const pct = Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0)));
+        const pct = Math.max(40, 100 - Math.min(100, Math.floor(slot.workingDays || 0)));
         total += Math.round(base * pct / 100);
       });
     } else {
@@ -288,9 +288,10 @@
   }
 
   function getDailyElectricityCost(f) {
+    // Returns monthly electricity cost: $100 base + each machine's monthly electricity (no per-tailor fee)
     if (!f || !f.electricity || f.spaceTier < 1) return 0;
-    const totalMachines = getTotalMachines(f);
-    return ELEC_BASE_COST + totalMachines * ELEC_PER_MACHINE + f.tailors.length * ELEC_PER_TAILOR;
+    const machineElec = MACHINE_ORDER.reduce((sum, id) => sum + (f.machines[id] || 0) * (MACHINES[id].elecPerMonth || 0), 0);
+    return ELEC_BASE_COST + machineElec;
   }
 
   function getSpaceDef(f) {
@@ -313,12 +314,12 @@
   }
 
   function getSkillTrainCost(currentLv) {
-    return Math.round(60 * Math.pow(1.42, Math.max(0, (currentLv || 1) - 1)));
+    return Math.round(40 * Math.pow(1.6, Math.max(0, (currentLv || 1) - 1)));
   }
 
   function getSkillTrainSec(currentLv) {
-    // Doubles every skill level: 6s, 12s, 24s, 48s, 96s, ...
-    return 6 * Math.pow(2, Math.max(0, (currentLv || 1) - 1));
+    // Doubles every skill level: 30s, 1m, 2m, 4m, 8m, ...
+    return 30 * Math.pow(2, Math.max(0, (currentLv || 1) - 1));
   }
 
   function formatTrainTime(totalSec) {
@@ -349,9 +350,9 @@
       const mDef = MACHINES[slot.type];
       if (!mDef) return;
       workingSlots += 1;
-      const skillBonus = (tailor.speedLv - 1) * 0.12;
+      const skillBonus = (tailor.speedLv - 1) * 0.08;
       unitsPerMinRaw += mDef.speedPerMin * (1 + skillBonus);
-      qualitySum += 1 + (tailor.qualityLv - 1) * 0.10;
+      qualitySum += 0.05 * (tailor.qualityLv - 1);
     });
 
     const checks = {
@@ -364,10 +365,12 @@
     };
     const isRunning = Object.values(checks).every(Boolean);
 
-    const avgQualityMult = workingSlots > 0 ? qualitySum / workingSlots : 1;
+    const avgQualityBonus = workingSlots > 0 ? qualitySum / workingSlots : 0;
     const unitsPerMin = isRunning ? unitsPerMinRaw : 0;
     const unitsPerHour = unitsPerMin * (10 / 24); // 1 game hour = 10 real min / 24 = 25 real sec
-    const unitSellPrice = Math.max(1, Math.round(mat.sellValue * avgQualityMult));
+    const profitBase = Math.max(0, mat.sellValue - mat.buyCost);
+    const unitSellPrice = Math.max(1, Math.round(mat.buyCost + profitBase * (1 + avgQualityBonus)));
+    const avgQualityMult = mat.sellValue > 0 ? unitSellPrice / mat.sellValue : 1;
     const incomePerMin = Math.round(unitsPerMin * unitSellPrice);
     const incomePerHour = Math.round(unitsPerHour * unitSellPrice);
 
@@ -429,24 +432,22 @@
           changed = true;
         }
 
-        // Electricity bill (scales with machine count & tailor count)
-        if (f.electricity) {
+        // Electricity bill (scales with machines only; unpaid goes to owedElec and auto-deducts from sales, NO factory seal)
+        if (f.electricity && r && r.isRunning) {
           const monthlyCost = getDailyElectricityCost(f);
-          const totalDue = monthlyCost * monthsDue;
-          if (totalDue > 0) {
-            if (f.autoPayElec !== false && state.cash >= totalDue && !f.sealed) {
-              state.cash = Math.max(0, Math.round(state.cash - totalDue));
-              f.totalExpenses = Math.round((f.totalExpenses || 0) + totalDue);
+          const dailyDue = Math.round(monthlyCost * (monthsDue / 30));
+          if (dailyDue > 0) {
+            if (f.autoPayElec !== false && state.cash >= dailyDue) {
+              state.cash = Math.max(0, Math.round(state.cash - dailyDue));
+              f.totalExpenses = Math.round((f.totalExpenses || 0) + dailyDue);
               f.powerOn = true;
               f.unpaidElecDays = 0;
-              f.owedElec = 0;
-              S.addLedgerEntry(state, 'upgrade', 'Electricity Bill', `Auto-paid ${monthsDue}mo`, -totalDue);
+              S.addLedgerEntry(state, 'upgrade', 'Electricity Bill', `Auto-paid`, -dailyDue);
               changed = true;
             } else {
-              f.powerOn = false;
-              f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + monthsDue);
-              f.owedElec = Math.round((f.owedElec || 0) + totalDue);
-              if (f.unpaidElecDays >= MAX_UNPAID_ELEC_DAYS) f.sealed = true;
+              f.owedElec = Math.round((f.owedElec || 0) + dailyDue);
+              f.powerOn = true;
+              f.sealed = false;
               changed = true;
             }
           }
@@ -495,7 +496,7 @@
             changed = true;
           } else if (Math.random() < 0.005 * daysWorked) {
             slot.broken = true;
-            slot.repairCost = Math.round(baseCost * (0.10 + Math.random() * 0.70));
+            slot.repairCost = Math.round(baseCost * (0.05 + Math.random() * 0.15));
             changed = true;
           }
         }
@@ -516,10 +517,16 @@
         changed = true;
 
         if (f.autoSell) {
+          let netBatch = batchValue;
+          if ((f.owedElec || 0) > 0) {
+            const payOwed = Math.min(netBatch, f.owedElec);
+            f.owedElec = Math.max(0, Math.round(f.owedElec - payOwed));
+            netBatch -= payOwed;
+          }
           f.totalSold = (f.totalSold || 0) + makeCount;
           f.totalRevenue = Math.round((f.totalRevenue || 0) + batchValue);
-          state.cash = Math.round(state.cash + batchValue);
-          state.lifetimeEarnings = Math.round(state.lifetimeEarnings + batchValue);
+          state.cash = Math.round(state.cash + netBatch);
+          state.lifetimeEarnings = Math.round(state.lifetimeEarnings + netBatch);
         } else {
           f.clothStock = (f.clothStock || 0) + makeCount;
           f.clothValue = Math.round((f.clothValue || 0) + batchValue);
@@ -715,8 +722,8 @@
     const slot = f.machineSlots.find((s) => s.id === slotId);
     if (!slot || !slot.needsRenew) return;
     const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 100;
-    const cost = Math.round(base * 0.5);
-    if (!spend(app.state, f, cost, `Renew ${MACHINES[slot.type].name}`, '100-day renewal (50%)')) return;
+    const cost = Math.round(base * 0.2);
+    if (!spend(app.state, f, cost, `Renew ${MACHINES[slot.type].name}`, '100-day renewal (20%)')) return;
     slot.workingDays = 0;
     slot.needsRenew = false;
     U.playSound('success');
@@ -750,17 +757,12 @@
 
     const progPct = Math.round((f.progress || 0) * 100);
     const profit = Math.round((f.totalRevenue || 0) - (f.totalExpenses || 0));
-    const powerBanner = f.sealed
-      ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(244,63,94,0.16);border:1px solid rgba(244,63,94,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-          <span style="font-size:13px;font-weight:700;color:#fda4af;">Factory Sealed · Owed ${U.formatMoney(f.owedElec || 0)}</span>
-          <button type="button" class="btn btn-sm btn-danger" id="fac-pay-elec-btn">Pay &amp; Reopen</button>
+    const powerBanner = (f.owedElec || 0) > 0
+      ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <span style="font-size:13px;font-weight:700;color:#fcd34d;">Bill Due: ${U.formatMoney(f.owedElec || 0)} (auto-deducts from sales)</span>
+          <button type="button" class="btn btn-sm btn-primary" id="fac-pay-elec-btn">Pay Bill</button>
         </div>`
-      : (!f.powerOn && (f.owedElec || 0) > 0)
-        ? `<div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-            <span style="font-size:13px;font-weight:700;color:#fcd34d;">Power Cut (${f.unpaidElecDays}/${MAX_UNPAID_ELEC_DAYS}d) · Owed ${U.formatMoney(f.owedElec || 0)}</span>
-            <button type="button" class="btn btn-sm btn-primary" id="fac-pay-elec-btn">Pay Bill</button>
-          </div>`
-        : '';
+      : '';
 
     return `
       <div class="stack-md">
@@ -780,7 +782,7 @@
             <div><div class="pstat-label">Power/Mo</div><div class="pstat-val tabular text-amber">${U.formatMoney(r.dailyElectricity)}</div></div>
           </div>
           <div class="text-muted tabular" style="font-size:11px;margin-bottom:10px;">
-            Electricity: $${ELEC_BASE_COST} base + ${r.totalMachines} machines × $${ELEC_PER_MACHINE} + ${f.tailors.length} tailors × $${ELEC_PER_TAILOR} · Salaries: ${U.formatMoney(f.tailors.length * TAILOR_WAGE_PER_MONTH)}/mo
+            Electricity: $${ELEC_BASE_COST}/mo base + machines (charged 1/30 daily while working) · Salaries: ${U.formatMoney(f.tailors.length * TAILOR_WAGE_PER_MONTH)}/mo
           </div>
 
           <div class="progress-bar" style="height:10px;margin-bottom:12px;"><div id="fac-progress-fill" class="progress-fill ${r.isRunning ? 'live-flow' : ''}" style="width:${r.isRunning ? '100%' : '0%'}"></div></div>
@@ -993,7 +995,7 @@
           const assigned = slot.assignedTailorId ? f.tailors.find((t) => t.id === slot.assignedTailorId) : null;
           const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && r.matStock > 0);
           const mBase = (mDef && mDef.baseCost) || 100;
-          const renewCost = Math.round(mBase * 0.5);
+          const renewCost = Math.round(mBase * 0.2);
           const statusTag = slot.broken
             ? `<span class="tag tag-red">Broken</span>`
             : slot.needsRenew
@@ -1005,7 +1007,7 @@
           const maintenanceHtml = slot.broken
             ? `<button type="button" class="btn btn-sm btn-danger" data-repair-slot="${slot.id}" ${state.cash >= slot.repairCost ? '' : 'disabled'}>Repair · ${U.formatMoney(slot.repairCost)}</button>`
             : slot.needsRenew
-              ? `<button type="button" class="btn btn-sm btn-danger" data-renew-slot="${slot.id}" ${state.cash >= renewCost ? '' : 'disabled'}>Renew 50% · ${U.formatMoney(renewCost)}</button>`
+              ? `<button type="button" class="btn btn-sm btn-danger" data-renew-slot="${slot.id}" ${state.cash >= renewCost ? '' : 'disabled'}>Renew 20% · ${U.formatMoney(renewCost)}</button>`
               : '';
 
           const actionHtml = maintenanceHtml || (assigned
@@ -1088,7 +1090,7 @@
       <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:rgba(244,63,94,0.45);margin-top:8px;">
         <div>
           <strong style="font-size:14px;color:#fda4af;">Close Cloth Factory</strong>
-          <div class="text-muted" style="font-size:12px;">Land: +(days)% · Machines: -(working days)% · Materials: 90% · Stock: 100%</div>
+          <div class="text-muted" style="font-size:12px;">Land: 80% + (months)% · Machines: -(working days)% (min 40%) · Materials: 90% · Stock: 100%</div>
         </div>
         <button type="button" class="btn btn-sm btn-danger" id="fac-close-btn">
           Close &amp; Sell All (${U.formatMoney(resaleVal)})

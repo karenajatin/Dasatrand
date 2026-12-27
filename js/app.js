@@ -450,23 +450,14 @@
       this.state.loans.forEach((loan) => {
         if (clock.day >= loan.dueDay) {
           changed = true;
-          if (this.state.cash >= loan.totalDue) {
-            this.state.cash = C.roundMoney(this.state.cash - loan.totalDue);
-            S.addLedgerEntry(this.state, 'upgrade', 'Loan Auto-Repaid', `${loan.collateralName}`, -loan.totalDue);
-            U.showToast('Loan Repaid', `${loan.collateralName} is safe!`, 'success');
-          } else {
-            // Seize and liquidate collateral property to pay the overdue loan
-            let proceeds = 0;
-            if (loan.collateral === 'cloth' && global.DTFactory) {
-              proceeds = global.DTFactory.liquidateFactory(this, true);
-            } else if (loan.collateral === 'shoe' && global.DTShoe) {
-              proceeds = global.DTShoe.liquidateShoe(this, true);
+            if (this.state.cash >= loan.totalDue) {
+              this.state.cash = C.roundMoney(this.state.cash - loan.totalDue);
+              S.addLedgerEntry(this.state, 'upgrade', 'Loan Auto-Repaid', `${loan.collateralName}`, -loan.totalDue);
+            } else {
+              // No forced seizure: stay active and garnish from future sales
+              loan.garnishing = true;
+              remaining.push(loan);
             }
-            const paid = Math.min(this.state.cash, loan.totalDue);
-            this.state.cash = Math.max(0, C.roundMoney(this.state.cash - paid));
-            S.addLedgerEntry(this.state, 'upgrade', 'Collateral Seized', `${loan.collateralName} sold ($${proceeds})`, -paid);
-            U.showToast('Property Seized!', `${loan.collateralName} sold for unpaid loan`, 'error');
-          }
         } else {
           remaining.push(loan);
         }
@@ -539,8 +530,8 @@
               ${activeHtml}
             </div>
             <div class="stack-md">
-              <strong style="font-size:13px;">Borrow Against Assets (60% · +10% interest · 30 days)</strong>
-              <div class="text-muted" style="font-size:11px;">Stocks &amp; Real Estate collateral unlock automatically when those modules are added.</div>
+              <strong style="font-size:13px;">Borrow Against Assets (60% · +10% interest · 90 days)</strong>
+              <div class="text-muted" style="font-size:11px;">If unpaid after 90 days, 30% of each sale goes to repay the loan automatically (no factory seizure).</div>
               ${borrowHtml}
             </div>
           </div>
@@ -562,7 +553,7 @@
             collateralName,
             principal,
             totalDue,
-            dueDay: clock.day + 30
+            dueDay: clock.day + 90
           });
           this.state.cash = C.roundMoney(this.state.cash + principal);
           S.addLedgerEntry(this.state, 'task', 'Loan Received', `${collateralName} pledged (due Day ${clock.day + 30})`, principal);
