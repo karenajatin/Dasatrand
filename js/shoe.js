@@ -1228,10 +1228,7 @@
     });
     const closeBtn = container.querySelector('#shoe-close-btn');
     if (closeBtn) closeBtn.addEventListener('click', () => {
-      const f = ensureShoe(app.state);
-      if (window.confirm(`Close Shoe Company and sell all assets for ${U.formatMoney(getResaleValue(f))}?`)) {
-        liquidateShoe(app, false);
-      }
+      liquidateShoe(app, false);
     });
     const sellBtn = container.querySelector('#shoe-sell-btn');
     if (sellBtn) sellBtn.addEventListener('click', () => sellStock(app));
@@ -1252,10 +1249,7 @@
     if (hireBtn) hireBtn.addEventListener('click', () => hireEmployee(app));
     container.querySelectorAll('[data-shoe-fire]').forEach((b) => {
       b.addEventListener('click', () => {
-        const eid = b.getAttribute('data-shoe-fire');
-        const f = ensureShoe(app.state);
-        const e = f.employees.find((x) => x.id === eid);
-        if (e && window.confirm(`Unhire ${e.name}?`)) fireEmployee(app, eid);
+        fireEmployee(app, b.getAttribute('data-shoe-fire'));
       });
     });
     container.querySelectorAll('[data-shoe-train]').forEach((b) => {

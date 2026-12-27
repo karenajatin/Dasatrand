@@ -1203,9 +1203,7 @@
     if (sellBtn) sellBtn.addEventListener('click', () => sellClothStock(app));
     const closeBtn = document.getElementById('fac-close-btn');
     if (closeBtn) closeBtn.addEventListener('click', () => {
-      if (window.confirm(`Close Cloth Factory and sell all assets for ${U.formatMoney(getResaleValue(f))}?`)) {
-        liquidateFactory(app, false);
-      }
+      liquidateFactory(app, false);
     });
     container.querySelectorAll('[data-assign-slot]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1240,9 +1238,7 @@
     if (hireBtn) hireBtn.addEventListener('click', () => hireTailor(app, selectedHireLevel));
     container.querySelectorAll('[data-fire-tailor]').forEach((b) => {
       b.addEventListener('click', () => {
-        const tid = b.getAttribute('data-fire-tailor');
-        const t = f.tailors.find((x) => x.id === tid);
-        if (t && window.confirm(`Unhire ${t.name}?`)) fireTailor(app, tid);
+        fireTailor(app, b.getAttribute('data-fire-tailor'));
       });
     });
     container.querySelectorAll('[data-train]').forEach((b) => {
