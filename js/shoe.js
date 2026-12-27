@@ -1033,7 +1033,7 @@
   }
 
   function renderHeaderSummary(f, r) {
-    const dailyProfit = C.roundMoney((f.dailyRevenue || 0) - (f.dailyExpenses || 0));
+    const netProfit = C.roundMoney((f.totalRevenue || 0) - (f.totalExpenses || 0));
     const chips = [
       { label: 'Space', ok: r.checks.space, tab: 'space' },
       { label: 'Power', ok: r.checks.electricity && r.checks.wiring, tab: 'power' },
@@ -1086,18 +1086,18 @@
 
         <div style="display:flex;gap:6px;flex-wrap:wrap;">${chips}</div>
 
-        <div class="grid-3" style="gap:8px;">
-          <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border-subtle);">
-            <div style="font-size:10px;color:var(--text-muted);text-transform:uppercase;">Daily Rev</div>
-            <div class="tabular" style="font-size:15px;font-weight:800;color:var(--accent-green);">${U.formatMoney(f.dailyRevenue || 0)}</div>
+        <div class="grid-kpi-3">
+          <div class="kpi-card" style="--kpi-accent:var(--green-400)">
+            <div class="kpi-label">Produced</div>
+            <div class="kpi-value tabular">${f.totalProduced || 0}</div>
           </div>
-          <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border-subtle);">
-            <div style="font-size:10px;color:var(--text-muted);text-transform:uppercase;">Daily Exp</div>
-            <div class="tabular" style="font-size:15px;font-weight:800;color:var(--text-primary);">${U.formatMoney(f.dailyExpenses || 0)}</div>
+          <div class="kpi-card" style="--kpi-accent:var(--blue-400)">
+            <div class="kpi-label">Revenue</div>
+            <div class="kpi-value tabular">${U.formatMoney(f.totalRevenue || 0)}</div>
           </div>
-          <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border-subtle);">
-            <div style="font-size:10px;color:var(--text-muted);text-transform:uppercase;">Daily P/L</div>
-            <div class="tabular" style="font-size:15px;font-weight:800;color:${dailyProfit >= 0 ? 'var(--accent-green)' : '#f87171'};">${U.formatMoney(dailyProfit)}</div>
+          <div class="kpi-card" style="--kpi-accent:${netProfit >= 0 ? 'var(--green-400)' : 'var(--red-400)'}">
+            <div class="kpi-label">Net Profit</div>
+            <div class="kpi-value tabular ${netProfit > 0 ? 'text-green' : netProfit < 0 ? 'text-red' : ''}">${U.formatMoney(netProfit, netProfit !== 0)}</div>
           </div>
         </div>
 
