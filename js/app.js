@@ -196,6 +196,33 @@
           closeDrawer();
         });
       });
+
+      document.querySelectorAll('.nav-item[data-nav-soon]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const name = btn.getAttribute('data-nav-soon');
+          closeDrawer();
+          const root = document.getElementById('modal-root');
+          if (!root) return;
+          const backdrop = document.createElement('div');
+          backdrop.className = 'modal-backdrop';
+          backdrop.innerHTML = `
+            <div class="modal-card" role="dialog" aria-modal="true" aria-label="${U.escapeHtml(name)}">
+              <div class="modal-header">
+                <h3>${U.escapeHtml(name)}</h3>
+                <button type="button" class="icon-btn" data-close aria-label="Close">${U.icon('x')}</button>
+              </div>
+              <div class="modal-body">
+                <p class="text-secondary" style="font-size:14px;">${U.escapeHtml(name)} module is coming next.</p>
+              </div>
+            </div>
+          `;
+          const close = () => backdrop.remove();
+          backdrop.querySelector('[data-close]').addEventListener('click', close);
+          backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+          root.innerHTML = '';
+          root.appendChild(backdrop);
+        });
+      });
     },
 
     bindGlobalKeys() {
