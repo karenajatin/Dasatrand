@@ -620,6 +620,20 @@
     app.onStateChanged();
   }
 
+  function fireTailor(app, tailorId) {
+    const f = ensureFactory(app.state);
+    const t = f.tailors.find((x) => x.id === tailorId);
+    if (!t) return;
+    if (t.assignedMachineId) {
+      const slot = f.machineSlots.find((s) => s.id === t.assignedMachineId);
+      if (slot) slot.assignedTailorId = null;
+    }
+    f.tailors = f.tailors.filter((x) => x.id !== tailorId);
+    S.addLedgerEntry(app.state, 'task', `Released ${t.name}`, 'Tailor freed', 0);
+    U.playSound('click');
+    app.onStateChanged();
+  }
+
   function trainTailor(app, tailorId, skill) {
     const f = ensureFactory(app.state);
     const t = f.tailors.find((x) => x.id === tailorId);
@@ -927,9 +941,12 @@
           const leftSec = busy ? Math.max(1, Math.ceil((t.training.endsAt - now) / 1000)) : 0;
           return `
             <div class="card stack-md" style="padding:14px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <strong>${U.escapeHtml(t.name)}</strong>
-                ${busy ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)} · Paused (0 output)</span>` : `<span class="tag tag-green">Active · ${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo</span>`}
+                <div style="display:flex;align-items:center;gap:6px;">
+                  ${busy ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)} · Paused</span>` : `<span class="tag tag-green">Active</span>`}
+                  <button type="button" class="btn btn-sm btn-danger" data-fire-tailor="${t.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Fire</button>
+                </div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:speed" ${busy || t.speedLv >= MAX_SKILL_LEVEL || state.cash < spCost ? 'disabled' : ''} style="flex:1;">
@@ -948,7 +965,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Salary ${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo</span>
           <button type="button" class="btn btn-primary" id="fac-hire-btn" ${canHire ? '' : 'disabled'}>
-            Hire Tailor · Free (${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo)
+            Hire Tailor (Free)
           </button>
         </div>
         <div class="grid-2">${listHtml}</div>
@@ -1149,6 +1166,13 @@
     container.querySelectorAll('[data-buy-machine]').forEach((b) => b.addEventListener('click', () => buyMachine(app, b.getAttribute('data-buy-machine'))));
     const hireBtn = document.getElementById('fac-hire-btn');
     if (hireBtn) hireBtn.addEventListener('click', () => hireTailor(app));
+    container.querySelectorAll('[data-fire-tailor]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const tid = b.getAttribute('data-fire-tailor');
+        const t = f.tailors.find((x) => x.id === tid);
+        if (t && window.confirm(`Release ${t.name}?`)) fireTailor(app, tid);
+      });
+    });
     container.querySelectorAll('[data-train]').forEach((b) => {
       b.addEventListener('click', () => {
         const [tid, skill] = b.getAttribute('data-train').split(':');

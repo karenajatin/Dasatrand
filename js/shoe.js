@@ -667,6 +667,20 @@
     app.onStateChanged();
   }
 
+  function fireEmployee(app, empId) {
+    const f = ensureShoe(app.state);
+    const e = f.employees.find((x) => x.id === empId);
+    if (!e) return;
+    if (e.assignedMachineId) {
+      const slot = f.machineSlots.find((s) => s.id === e.assignedMachineId);
+      if (slot) slot.assignedEmployeeId = null;
+    }
+    f.employees = f.employees.filter((x) => x.id !== empId);
+    S.addLedgerEntry(app.state, 'task', `Released ${e.name}`, 'Staff freed', 0);
+    U.playSound('click');
+    app.onStateChanged();
+  }
+
   function trainEmployee(app, empId, skillId) {
     const f = ensureShoe(app.state);
     const emp = f.employees.find((e) => e.id === empId);
@@ -1008,9 +1022,12 @@
           }).join('');
           return `
             <div class="card stack-md" style="padding:12px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <strong>${U.escapeHtml(e.name)}</strong>
-                ${busy ? `<span class="tag tag-amber tabular">${SKILLS[e.training.skill].name} ${formatTrainTime(leftSec)} · Paused (0 output)</span>` : `<span class="tag tag-green">Active</span>`}
+                <div style="display:flex;align-items:center;gap:6px;">
+                  ${busy ? `<span class="tag tag-amber tabular">${SKILLS[e.training.skill].name} ${formatTrainTime(leftSec)} · Paused</span>` : `<span class="tag tag-green">Active</span>`}
+                  <button type="button" class="btn btn-sm btn-danger" data-shoe-fire="${e.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Fire</button>
+                </div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">${skillBtns}</div>
             </div>
@@ -1022,7 +1039,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="tag tag-muted tabular">Staff: ${f.employees.length} / ${maxE} · Salary ${U.formatMoney(EMPLOYEE_DAILY_SALARY)}/day</span>
           <button type="button" class="btn btn-primary btn-sm" id="shoe-hire-btn" ${canHire ? '' : 'disabled'}>
-            Hire Staff · Free (${U.formatMoney(EMPLOYEE_DAILY_SALARY)}/day)
+            Hire Staff (Free)
           </button>
         </div>
         <div class="grid-2">${listHtml}</div>
@@ -1209,6 +1226,14 @@
     });
     const hireBtn = container.querySelector('#shoe-hire-btn');
     if (hireBtn) hireBtn.addEventListener('click', () => hireEmployee(app));
+    container.querySelectorAll('[data-shoe-fire]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const eid = b.getAttribute('data-shoe-fire');
+        const f = ensureShoe(app.state);
+        const e = f.employees.find((x) => x.id === eid);
+        if (e && window.confirm(`Release ${e.name}?`)) fireEmployee(app, eid);
+      });
+    });
     container.querySelectorAll('[data-shoe-train]').forEach((b) => {
       b.addEventListener('click', () => {
         const [empId, skId] = b.getAttribute('data-shoe-train').split(':');
