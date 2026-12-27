@@ -165,6 +165,10 @@
       s.loans = raw.loans;
     }
 
+    if (Number.isFinite(Number(raw.lastActiveAt)) && Number(raw.lastActiveAt) > 0) {
+      s.lastActiveAt = Number(raw.lastActiveAt);
+    }
+
     if (raw.settings && typeof raw.settings === 'object') {
       s.settings = {
         soundEnabled: raw.settings.soundEnabled !== false,

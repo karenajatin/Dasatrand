@@ -36,6 +36,7 @@
       this.bindNavigation();
       this.bindGlobalKeys();
       this.bindHistoryBack();
+      this.runOfflineCatchUp();
       this.checkMilestones(true);
 
       this.updateHud();
@@ -237,8 +238,41 @@
       });
 
       window.addEventListener('beforeunload', () => {
-        if (this.state) S.saveState(this.state);
+        if (this.state) {
+          this.state.lastActiveAt = Date.now();
+          S.saveState(this.state);
+        }
       });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (this.state) {
+            this.state.lastActiveAt = Date.now();
+            S.saveState(this.state);
+          }
+        } else {
+          if (this.runOfflineCatchUp()) {
+            this.updateHud();
+            this.renderActiveView();
+          }
+        }
+      });
+    },
+
+    runOfflineCatchUp() {
+      if (!this.state) return false;
+      const now = Date.now();
+      const last = Number(this.state.lastActiveAt) || 0;
+      this.state.lastActiveAt = now;
+      if (last <= 0) return false;
+      const elapsedSec = Math.min(7 * 24 * 3600, Math.floor((now - last) / 1000));
+      if (elapsedSec < 2) return false;
+      let changed = false;
+      if (global.DTFactory && global.DTFactory.tick(this, elapsedSec)) changed = true;
+      if (global.DTShoe && global.DTShoe.tick(this, elapsedSec)) changed = true;
+      if (this.checkLoans()) changed = true;
+      if (changed) S.saveState(this.state);
+      return changed;
     },
 
     bindHistoryBack() {
@@ -742,6 +776,7 @@
       if (this.factoryInterval) clearInterval(this.factoryInterval);
 
       this.factoryInterval = setInterval(() => {
+        if (this.state) this.state.lastActiveAt = Date.now();
         let changed = false;
         let shoeLive = false;
         if (global.DTFactory) {

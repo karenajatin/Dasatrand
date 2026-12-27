@@ -593,22 +593,30 @@
 
     f.progressSec = (Number(f.progressSec) || 0) + Math.max(0, dtSec);
     if (f.progressSec >= r.prodTimeSec) {
-      f.progressSec -= r.prodTimeSec;
       const mat = r.mat;
-      if ((f.materials[mat.id] || 0) >= 1) {
-        // Cutting skill chance to save raw material
-        const saved = Math.random() * 100 < r.wasteSavePct;
-        if (!saved) f.materials[mat.id] -= 1;
+      const matStock = Math.max(0, Math.floor(f.materials[mat.id] || 0));
+      const possiblePairs = Math.floor(f.progressSec / r.prodTimeSec);
+      const makePairs = Math.min(possiblePairs, matStock);
+      if (makePairs > 0) {
+        f.progressSec = Math.max(0, f.progressSec - makePairs * r.prodTimeSec);
+        // Cutting skill chance to save raw materials across the batch
+        const avgSaved = r.wasteSavePct > 0 ? Math.floor(makePairs * (r.wasteSavePct / 100)) : 0;
+        const usedMat = Math.max(1, makePairs - avgSaved);
+        f.materials[mat.id] = Math.max(0, matStock - usedMat);
+        if (f.materials[mat.id] <= 0) f.progressSec = 0;
 
-        f.totalProduced = (f.totalProduced || 0) + 1;
+        const totalVal = makePairs * r.unitSellPrice;
+        f.totalProduced = (f.totalProduced || 0) + makePairs;
         if (f.autoSell) {
-          earn(app.state, f, r.unitSellPrice, 'Shoe Sold', `1 pair ${mat.name}`);
-          f.totalSold = (f.totalSold || 0) + 1;
+          earn(app.state, f, totalVal, 'Shoes Sold', `${makePairs} pair${makePairs > 1 ? 's' : ''} ${mat.name}`);
+          f.totalSold = (f.totalSold || 0) + makePairs;
         } else {
-          f.shoeStock = (f.shoeStock || 0) + 1;
-          f.shoeValue = C.roundMoney((f.shoeValue || 0) + r.unitSellPrice);
+          f.shoeStock = (f.shoeStock || 0) + makePairs;
+          f.shoeValue = C.roundMoney((f.shoeValue || 0) + totalVal);
         }
         changed = true;
+      } else {
+        f.progressSec = 0;
       }
     }
     return changed;

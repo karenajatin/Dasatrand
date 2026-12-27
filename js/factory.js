@@ -69,6 +69,8 @@
   const MAX_SKILL_LEVEL = 10;
 
   let activeTab = 'overview'; // 'overview' | 'floor' | 'space' | 'machines' | 'tailors' | 'materials'
+  let floorFilter = 'all'; // 'all' | 'active' | 'empty' | 'broken' | 'renew'
+  let floorShowLimit = 25; // Pagination cap for smooth 1000+ machine rendering
 
   const ELEC_BASE_COST = 100; // Base $100/month + per-machine electricity (no per-tailor fee, no factory seal)
 
@@ -1121,11 +1123,103 @@
     return `<div class="grid-2">${cards}</div>`;
   }
 
+  function bulkAutoAssign(app) {
+    const f = ensureFactory(app.state);
+    // Prioritize highest-level free tailors onto fastest/biggest empty machines first
+    const freeTailors = f.tailors
+      .filter((t) => !t.training && !t.assignedMachineId)
+      .sort((a, b) => (b.level || b.speedLv || 1) - (a.level || a.speedLv || 1));
+    const emptySlots = f.machineSlots
+      .filter((s) => !s.assignedTailorId && !s.broken && !s.needsRenew)
+      .sort((a, b) => ((MACHINES[b.type] && MACHINES[b.type].speedPerMin) || 0) - ((MACHINES[a.type] && MACHINES[a.type].speedPerMin) || 0));
+    const pairs = Math.min(freeTailors.length, emptySlots.length);
+    for (let i = 0; i < pairs; i++) {
+      emptySlots[i].assignedTailorId = freeTailors[i].id;
+      freeTailors[i].assignedMachineId = emptySlots[i].id;
+    }
+    if (pairs > 0) {
+      U.playSound('success');
+      app.onStateChanged();
+    }
+  }
+
+  function bulkRemoveAll(app) {
+    const f = ensureFactory(app.state);
+    f.machineSlots.forEach((s) => { s.assignedTailorId = null; });
+    f.tailors.forEach((t) => { t.assignedMachineId = null; });
+    U.playSound('click');
+    app.onStateChanged();
+  }
+
+  function bulkRepairAll(app) {
+    const f = ensureFactory(app.state);
+    let fixed = 0;
+    f.machineSlots.forEach((s) => {
+      if (!s.broken) return;
+      const cost = Math.max(1, Math.round(s.repairCost || 0));
+      if (app.state.cash >= cost) {
+        app.state.cash = Math.round(app.state.cash - cost);
+        f.totalExpenses = Math.round((f.totalExpenses || 0) + cost);
+        s.broken = false;
+        s.repairCost = 0;
+        fixed++;
+      }
+    });
+    if (fixed > 0) {
+      U.playSound('success');
+      app.onStateChanged();
+    }
+  }
+
+  function bulkRenewAll(app) {
+    const f = ensureFactory(app.state);
+    let renewed = 0;
+    f.machineSlots.forEach((s) => {
+      if (!s.needsRenew) return;
+      const base = (MACHINES[s.type] && MACHINES[s.type].baseCost) || 100;
+      const cost = Math.round(base * 0.2);
+      if (app.state.cash >= cost) {
+        app.state.cash = Math.round(app.state.cash - cost);
+        f.totalExpenses = Math.round((f.totalExpenses || 0) + cost);
+        s.workingDays = 0;
+        s.needsRenew = false;
+        renewed++;
+      }
+    });
+    if (renewed > 0) {
+      U.playSound('success');
+      app.onStateChanged();
+    }
+  }
+
   function renderFloor(state, f, r) {
     const idleTailors = f.tailors.filter((t) => !t.training && !t.assignedMachineId);
-    const slotCards = f.machineSlots.length === 0
-      ? `<div class="card empty-state">Buy a machine first to see floor slots.</div>`
-      : f.machineSlots.map((slot) => {
+    const brokenSlots = f.machineSlots.filter((s) => s.broken);
+    const renewSlots = f.machineSlots.filter((s) => s.needsRenew);
+    const emptySlots = f.machineSlots.filter((s) => !s.assignedTailorId);
+    const repairTotal = brokenSlots.reduce((sum, s) => sum + Math.max(1, Math.round(s.repairCost || 0)), 0);
+    const renewTotal = renewSlots.reduce((sum, s) => sum + Math.round(((MACHINES[s.type] && MACHINES[s.type].baseCost) || 100) * 0.2), 0);
+
+    const filtered = f.machineSlots.filter((slot) => {
+      if (floorFilter === 'active') return Boolean(slot.assignedTailorId && !slot.broken && !slot.needsRenew);
+      if (floorFilter === 'empty') return !slot.assignedTailorId;
+      if (floorFilter === 'broken') return Boolean(slot.broken);
+      if (floorFilter === 'renew') return Boolean(slot.needsRenew);
+      return true;
+    });
+    const visibleSlots = filtered.slice(0, floorShowLimit);
+
+    const filterPills = [
+      { id: 'all', label: `All (${f.machineSlots.length})` },
+      { id: 'active', label: `Active (${r.workingSlots})` },
+      { id: 'empty', label: `Empty (${emptySlots.length})` },
+      { id: 'broken', label: `Broken (${brokenSlots.length})` },
+      { id: 'renew', label: `Renew (${renewSlots.length})` }
+    ].map((p) => `<button type="button" class="filter-pill ${floorFilter === p.id ? 'active' : ''}" data-floor-filter="${p.id}">${p.label}</button>`).join('');
+
+    const slotCards = visibleSlots.length === 0
+      ? `<div class="card empty-state">${f.machineSlots.length === 0 ? 'Buy a machine first to see floor slots.' : 'No machines match this filter.'}</div>`
+      : visibleSlots.map((slot) => {
           const mDef = MACHINES[slot.type];
           const assigned = slot.assignedTailorId ? f.tailors.find((t) => t.id === slot.assignedTailorId) : null;
           const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && r.matStock > 0);
@@ -1186,14 +1280,19 @@
 
     return `
       <div class="stack-md">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <span class="tag tag-green tabular">Active: ${r.workingSlots}/${r.totalMachines}</span>
-          <span class="tag tag-amber tabular">Idle Tailors: ${idleTailors.length}</span>
-          <span class="tag tag-blue tabular">Power/Day: ${U.formatMoney(r.dailyElectricity)}</span>
+        <div class="card stack-md" style="padding:12px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm btn-primary" id="fac-bulk-assign" ${idleTailors.length > 0 && emptySlots.length > 0 ? '' : 'disabled'}>Auto-Assign Free</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="fac-bulk-remove" ${r.workingSlots > 0 ? '' : 'disabled'}>Remove All</button>
+            ${brokenSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-bulk-repair">Repair All (${U.formatMoney(repairTotal)})</button>` : ''}
+            ${renewSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-bulk-renew">Renew All (${U.formatMoney(renewTotal)})</button>` : ''}
+          </div>
+          <div class="filter-bar">${filterPills}</div>
         </div>
         <div class="grid-2">${slotCards}</div>
+        ${filtered.length > visibleSlots.length ? `<button type="button" class="btn btn-secondary btn-block" id="fac-floor-more">Show More (${filtered.length - visibleSlots.length} remaining)</button>` : ''}
         <div class="card" style="padding:12px;">
-          <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">Idle Tailors</div>
+          <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">Free Tailors (${idleTailors.length})</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">${idleHtml}</div>
         </div>
       </div>
@@ -1288,6 +1387,23 @@
     container.querySelectorAll('[data-renew-slot]').forEach((b) => {
       b.addEventListener('click', () => renewMachineSlot(app, b.getAttribute('data-renew-slot')));
     });
+    container.querySelectorAll('[data-floor-filter]').forEach((b) => {
+      b.addEventListener('click', () => {
+        floorFilter = b.getAttribute('data-floor-filter');
+        floorShowLimit = 25;
+        render(app);
+      });
+    });
+    const bulkAssign = document.getElementById('fac-bulk-assign');
+    if (bulkAssign) bulkAssign.addEventListener('click', () => bulkAutoAssign(app));
+    const bulkRemove = document.getElementById('fac-bulk-remove');
+    if (bulkRemove) bulkRemove.addEventListener('click', () => bulkRemoveAll(app));
+    const bulkRepair = document.getElementById('fac-bulk-repair');
+    if (bulkRepair) bulkRepair.addEventListener('click', () => bulkRepairAll(app));
+    const bulkRenew = document.getElementById('fac-bulk-renew');
+    if (bulkRenew) bulkRenew.addEventListener('click', () => bulkRenewAll(app));
+    const floorMore = document.getElementById('fac-floor-more');
+    if (floorMore) floorMore.addEventListener('click', () => { floorShowLimit += 25; render(app); });
     container.querySelectorAll('[data-buy-infra]').forEach((b) => b.addEventListener('click', () => buyInfra(app, b.getAttribute('data-buy-infra'))));
     container.querySelectorAll('[data-space]').forEach((b) => {
       b.addEventListener('click', () => {
