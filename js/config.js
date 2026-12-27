@@ -166,6 +166,17 @@
     };
   }
 
+  function formatGameDate(dayNumber) {
+    const d = Math.max(1, Math.floor(Number(dayNumber) || 1));
+    const zeroIdx = d - 1;
+    const years = Math.floor(zeroIdx / 360);
+    const months = Math.floor((zeroIdx % 360) / 30) + 1;
+    const days = (zeroIdx % 30) + 1;
+    if (years > 0) return `Y${years} M${months} D${days}`;
+    if (months > 1) return `M${months} D${days}`;
+    return `Day ${days}`;
+  }
+
   global.DTConfig = {
     STORAGE_KEY,
     LEGACY_STORAGE_KEYS,
@@ -180,6 +191,7 @@
     getTaskReward,
     getTaskUpgradeCost,
     getPlayerLevelInfo,
-    getGameClock
+    getGameClock,
+    formatGameDate
   };
 })(window);

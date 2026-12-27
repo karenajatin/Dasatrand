@@ -556,7 +556,7 @@
             dueDay: clock.day + 90
           });
           this.state.cash = C.roundMoney(this.state.cash + principal);
-          S.addLedgerEntry(this.state, 'task', 'Loan Received', `${collateralName} pledged (due Day ${clock.day + 30})`, principal);
+          S.addLedgerEntry(this.state, 'task', 'Loan Received', `${collateralName} pledged (due ${C.formatGameDate(clock.day + 90)})`, principal);
           U.playSound('success');
           U.showToast('Loan Approved', `+${U.formatMoney(principal)} received`, 'success');
           this.onStateChanged();
@@ -608,7 +608,7 @@
                 <div class="profile-modal-name">${U.escapeHtml(acc.name)}</div>
                 <div class="profile-modal-sub">${U.escapeHtml(acc.country)} · Age ${acc.age}</div>
               </div>
-              <span class="tag tag-blue tabular" style="margin-left:auto;">Day ${clock.day}</span>
+              <span class="tag tag-blue tabular" style="margin-left:auto;">${C.formatGameDate(clock.day)}</span>
             </div>
             <div class="product-stats-row">
               <div><div class="pstat-label">Cash</div><div class="pstat-val tabular text-green">${U.formatMoney(s.cash)}</div></div>
@@ -651,7 +651,7 @@
           const minsLeft = Math.floor(clock.nextDayInSec / 60);
           const secsLeft = String(clock.nextDayInSec % 60).padStart(2, '0');
           const initial = (s.account.name || '?').trim().charAt(0).toUpperCase();
-          dayEl.textContent = `Day ${clock.day}`;
+          dayEl.textContent = C.formatGameDate(clock.day);
           dayPill.title = `10 real min = 1 day · Next day in ${minsLeft}:${secsLeft}`;
           dayPill.classList.remove('hidden');
           if (profBtn && profAv) {
@@ -662,7 +662,7 @@
           if (sbProf && sbAv && sbName && sbSub) {
             sbAv.textContent = initial;
             sbName.textContent = s.account.name;
-            sbSub.textContent = `${s.account.country} · Day ${clock.day}`;
+            sbSub.textContent = `${s.account.country} · ${C.formatGameDate(clock.day)}`;
             sbProf.classList.remove('hidden');
           }
         } else {

@@ -1126,12 +1126,12 @@
     const f = ensureShoe(app.state);
     const r = getRates(f);
     const tabs = [
-      { id: 'floor', label: 'Floor' },
       { id: 'space', label: 'Space' },
       { id: 'machines', label: 'Machinery' },
       { id: 'materials', label: 'Raw Materials' },
       { id: 'employees', label: 'Employees' }
     ];
+    const mgmtBtnHtml = `<button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="floor" style="border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.55)'};white-space:nowrap;">${U.icon('settings')} Management</button>`;
     let body = '';
     if (activeTab === 'floor') body = renderFloor(app.state, f, r);
     else if (activeTab === 'space') body = renderSpace(app.state, f);
@@ -1157,8 +1157,11 @@
     return `
       <div class="stack-md">
         ${renderHeaderSummary(f, r)}
-        <div class="filter-bar">
-          ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div class="filter-bar" style="flex:1;min-width:200px;">
+            ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
+          </div>
+          ${mgmtBtnHtml}
         </div>
         ${body}
         ${closeCardHtml}

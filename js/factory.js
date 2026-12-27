@@ -1088,12 +1088,12 @@
 
     const tabs = [
       { id: 'overview', label: 'Overview' },
-      { id: 'floor', label: 'Floor' },
       { id: 'space', label: 'Space' },
       { id: 'machines', label: 'Machines' },
       { id: 'tailors', label: 'Tailors' },
       { id: 'materials', label: 'Materials' }
     ].map((t) => `<button type="button" class="tab-btn ${activeTab === t.id ? 'active' : ''}" data-ftab="${t.id}">${t.label}</button>`).join('');
+    const mgmtBtnHtml = `<button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-ftab="floor" style="border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.55)'};white-space:nowrap;">${U.icon('settings')} Management</button>`;
 
     let body = '';
     if (activeTab === 'overview') body = renderOverview(f, r);
@@ -1120,7 +1120,10 @@
 
     container.innerHTML = `
       <div class="stack-md">
-        <div class="tabs">${tabs}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div class="tabs" style="flex:1;min-width:200px;">${tabs}</div>
+          ${mgmtBtnHtml}
+        </div>
         ${body}
         ${closeCardHtml}
       </div>
