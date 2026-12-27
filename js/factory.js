@@ -42,11 +42,11 @@
     wiring: { id: 'wiring', name: 'Basic Wiring', cost: 40, icon: 'cpu' }
   };
 
-  // Modular machinery (Next Cost = Base * 1.15^Owned; unlocks by tier)
+  // Modular machinery (Price matched to production output: $20 per cloth/min across all tiers)
   const MACHINES = {
     stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.15, speedPerMin: 4, size: 1, unlockTier: 1, elecPerMonth: 150, trainMult: 1, icon: 'edit' },
-    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 1200, growth: 1.15, speedPerMin: 14, size: 2, unlockTier: 3, elecPerMonth: 500, trainMult: 3.5, icon: 'settings' },
-    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 12000, growth: 1.15, speedPerMin: 44, size: 4, unlockTier: 7, elecPerMonth: 1500, trainMult: 11, icon: 'layers' }
+    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 280, growth: 1.15, speedPerMin: 14, size: 2, unlockTier: 3, elecPerMonth: 450, trainMult: 3.5, icon: 'settings' },
+    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 880, growth: 1.15, speedPerMin: 44, size: 4, unlockTier: 7, elecPerMonth: 1200, trainMult: 11, icon: 'layers' }
   };
   const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity rate basis (charged 1/30 daily while working)

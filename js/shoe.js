@@ -47,12 +47,12 @@
     wiring: { id: 'wiring', name: 'Basic Wiring', cost: 500, icon: 'cpu' }
   };
 
-  // 4 Modular Machines (Next Cost = Base * 1.15^Owned; bigger machines take more space units)
+  // 4 Modular Machines (Price matched to stage work time: $1,200 per minute of stage work)
   const MACHINES = {
-    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials', baseCost: 2000, growth: 1.15, size: 1, icon: 'scissors' },
-    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body', baseCost: 3500, growth: 1.15, size: 2, icon: 'edit' },
-    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles', baseCost: 4000, growth: 1.15, size: 3, icon: 'layers' },
-    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging', baseCost: 2500, growth: 1.15, size: 1, icon: 'sparkles' }
+    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials (2m)', baseCost: 2400, growth: 1.15, size: 1, icon: 'scissors' },
+    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body (3m)', baseCost: 3600, growth: 1.15, size: 2, icon: 'edit' },
+    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles (2m)', baseCost: 2400, growth: 1.15, size: 3, icon: 'layers' },
+    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging (1m)', baseCost: 1200, growth: 1.15, size: 1, icon: 'sparkles' }
   };
   const MACHINE_ORDER = ['cutting', 'stitching', 'soling', 'finishing'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity bill (30 game days)
