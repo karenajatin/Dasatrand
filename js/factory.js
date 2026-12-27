@@ -476,33 +476,11 @@
       }
     }
 
-    // 3. 6-Month Space Rent (every 180 game days)
-    if (state.account) {
-      const clock = C.getGameClock(state.account.createdAt);
-      const lastDay = f.lastBilledDay || clock.day;
-      const elapsedDays = clock.day - lastDay;
-      if (elapsedDays >= BILLING_PERIOD_DAYS) {
-        const periodsDue = Math.min(10, Math.floor(elapsedDays / BILLING_PERIOD_DAYS));
-        const cap = getTotalSpaceCapacity(f);
-        const totalDue = Math.round(cap.monthlyRent * periodsDue);
-        f.lastBilledDay = lastDay + periodsDue * BILLING_PERIOD_DAYS;
-        if (totalDue > 0) {
-          const paid = Math.min(state.cash, totalDue);
-          state.cash = Math.max(0, Math.round(state.cash - paid));
-          f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
-          if (paid > 0) {
-            S.addLedgerEntry(state, 'upgrade', 'Factory 6-Mo Rent', `${periodsDue}× rent`, -paid);
-            changed = true;
-          }
-        }
-      }
-    }
-
-    // 2b. Hourly Tailor Salary Accrual: Sum of each tailor's actual monthly salary / (30 * 24) per game hour (25 real sec)
+    // 2b. Hourly Tailor Salary (per GAME DAY = 10 real min; accrued every 25s game hour) & Hourly Space Rent
     const r = getRates(f);
     if (f.tailors.length > 0 && dtSec > 0) {
-      const totalMonthlySalary = f.tailors.reduce((sum, t) => sum + getTailorSalary(t), 0);
-      const salaryPerRealSec = totalMonthlySalary / (30 * 24 * 25);
+      const totalDailySalary = f.tailors.reduce((sum, t) => sum + getTailorSalary(t), 0);
+      const salaryPerRealSec = totalDailySalary / (24 * 25); // full daily salary every 10 real min (24 * 25s)
       f.accruedWages = (Number(f.accruedWages) || 0) + salaryPerRealSec * dtSec;
       const wholePay = Math.floor(f.accruedWages);
       if (wholePay >= 1) {
@@ -511,6 +489,23 @@
         if (paid > 0) {
           state.cash = Math.max(0, Math.round(state.cash - paid));
           f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
+          changed = true;
+        }
+      }
+    }
+
+    // 3. Hourly Space Rent Accrual (same 25s game-hour cycle, no lump-sum double-charge)
+    const rentCap = getTotalSpaceCapacity(f);
+    if (rentCap.monthlyRent > 0 && dtSec > 0) {
+      const rentPerRealSec = rentCap.monthlyRent / (30 * 24 * 25);
+      f.accruedRent = (Number(f.accruedRent) || 0) + rentPerRealSec * dtSec;
+      const wholeRent = Math.floor(f.accruedRent);
+      if (wholeRent >= 1) {
+        f.accruedRent -= wholeRent;
+        const paidRent = Math.min(state.cash, wholeRent);
+        if (paidRent > 0) {
+          state.cash = Math.max(0, Math.round(state.cash - paidRent));
+          f.totalExpenses = Math.round((f.totalExpenses || 0) + paidRent);
           changed = true;
         }
       }
@@ -649,9 +644,9 @@
     if (cap.totalCount <= 0) return;
     if (f.tailors.length >= cap.maxTailors) return;
     const def = getTailorLevelDef(level || selectedHireLevel || 1);
-    if (def.hireFee > 0 && !spend(app.state, f, def.hireFee, `Hired Lv ${def.level} Tailor`, `Salary $${def.salary}/mo`)) return;
+    if (def.hireFee > 0 && !spend(app.state, f, def.hireFee, `Hired Lv ${def.level} Tailor`, `Salary $${def.salary}/day`)) return;
     const name = TAILOR_NAMES[f.tailors.length % TAILOR_NAMES.length] + (f.tailors.length >= TAILOR_NAMES.length ? ` ${f.tailors.length + 1}` : '');
-    if (def.hireFee === 0) S.addLedgerEntry(app.state, 'upgrade', `Hired ${name} (Lv ${def.level})`, `Salary $${def.salary}/mo`, 0);
+    if (def.hireFee === 0) S.addLedgerEntry(app.state, 'upgrade', `Hired ${name} (Lv ${def.level})`, `Salary $${def.salary}/day`, 0);
     f.tailors.push({
       id: 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       name,
@@ -850,7 +845,7 @@
             <div><div class="pstat-label">Power/Mo</div><div class="pstat-val tabular text-amber">${U.formatMoney(r.dailyElectricity)}</div></div>
           </div>
           <div class="text-muted tabular" style="font-size:11px;margin-bottom:10px;">
-            Electricity: $${ELEC_BASE_COST}/mo base + machines (charged 1/30 daily while working) · Salaries: ${U.formatMoney(f.tailors.length * TAILOR_WAGE_PER_MONTH)}/mo
+            Electricity: $${ELEC_BASE_COST}/mo base + machines (charged 1/30 daily while working) · Salaries: ${U.formatMoney(f.tailors.reduce((s, t) => s + getTailorSalary(t), 0))}/day
           </div>
 
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${gateHtml}<span class="tag tag-blue tabular">Rent Day ${(f.lastBilledDay || 1) + BILLING_PERIOD_DAYS}</span></div>
@@ -986,7 +981,7 @@
 
     const lvOptions = TAILOR_LEVELS.map((d) => {
       const ok = (f.spaceTier || 1) >= d.unlockTier;
-      return `<option value="${d.level}" ${d.level === selDef.level ? 'selected' : ''}>Lv ${d.level} · ${d.speedPct}% Spd · ${d.qualityMult.toFixed(2)}× Qual · ${U.formatMoney(d.salary)}/mo ${d.hireFee > 0 ? `(Fee ${U.formatMoney(d.hireFee)})` : '(Free)'}${ok ? '' : ` [Need T${d.unlockTier}]`}</option>`;
+      return `<option value="${d.level}" ${d.level === selDef.level ? 'selected' : ''}>Lv ${d.level} · ${d.speedPct}% Spd · ${d.qualityMult.toFixed(2)}× Qual · ${U.formatMoney(d.salary)}/day ${d.hireFee > 0 ? `(Fee ${U.formatMoney(d.hireFee)})` : '(Free)'}${ok ? '' : ` [Need T${d.unlockTier}]`}</option>`;
     }).join('');
 
     const listHtml = f.tailors.length === 0
@@ -998,7 +993,7 @@
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <div>
                   <strong>${U.escapeHtml(t.name)}</strong>
-                  <div class="text-muted tabular" style="font-size:12px;">Lv ${def.level} · Speed ${def.speedPct}% · Quality ${def.qualityMult.toFixed(2)}× · ${U.formatMoney(def.salary)}/mo</div>
+                  <div class="text-muted tabular" style="font-size:12px;">Lv ${def.level} · Speed ${def.speedPct}% · Quality ${def.qualityMult.toFixed(2)}× · ${U.formatMoney(def.salary)}/day</div>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;">
                   ${t.assignedMachineId ? `<span class="tag tag-green">Working</span>` : `<span class="tag tag-amber">Free</span>`}
@@ -1014,7 +1009,7 @@
         <div class="card stack-md" style="padding:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong style="font-size:14px;">Hire Trained Tailor</strong>
-            <span class="tag tag-muted tabular">${f.tailors.length}/${maxT} · Total ${U.formatMoney(totalSalary)}/mo</span>
+            <span class="tag tag-muted tabular">${f.tailors.length}/${maxT} · Total ${U.formatMoney(totalSalary)}/day</span>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <select class="select" id="fac-hire-level" style="flex:1;min-width:190px;">${lvOptions}</select>

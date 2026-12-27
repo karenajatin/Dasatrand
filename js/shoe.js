@@ -527,13 +527,21 @@
       changed = true;
     }
 
-    // 3. 6-month rent billing (every 180 game days)
-    if (f.spaceMode === 'rent' && f.spaceTier > 0 && clock.day >= f.lastRentDay + BILLING_PERIOD_DAYS) {
-      const space = getSpaceDef(f);
-      f.lastRentDay = clock.day;
-      if (space && app.state.cash >= space.rentPerPeriod) {
-        spend(app.state, f, space.rentPerPeriod, 'Shoe Space Rent', `6-month · Tier ${space.tier}`);
-        changed = true;
+    // 3. Hourly Space Rent Accrual (same 25s game-hour cycle, no lump-sum double-charge)
+    const rentCap = getTotalSpaceCapacity(f);
+    if (rentCap.rentTotal > 0 && dtSec > 0) {
+      const rentPerRealSec = rentCap.rentTotal / (BILLING_PERIOD_DAYS * 24 * 25);
+      f.accruedRent = (Number(f.accruedRent) || 0) + rentPerRealSec * dtSec;
+      const wholeRent = Math.floor(f.accruedRent);
+      if (wholeRent >= 1) {
+        f.accruedRent -= wholeRent;
+        const paidRent = Math.min(app.state.cash, wholeRent);
+        if (paidRent > 0) {
+          app.state.cash = Math.max(0, C.roundMoney(app.state.cash - paidRent));
+          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + paidRent);
+          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + paidRent);
+          changed = true;
+        }
       }
     }
 
