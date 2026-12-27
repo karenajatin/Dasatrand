@@ -422,17 +422,8 @@
         const monthsDue = Math.min(3, Math.floor((clock.day - lastElec) / ELEC_BILL_DAYS));
         f.lastElecDay = lastElec + monthsDue * ELEC_BILL_DAYS;
 
-        // Tailor monthly salaries
-        const salaryDue = f.tailors.length * TAILOR_WAGE_PER_MONTH * monthsDue;
-        if (salaryDue > 0) {
-          const paidSal = Math.min(state.cash, salaryDue);
-          state.cash = Math.max(0, Math.round(state.cash - paidSal));
-          f.totalExpenses = Math.round((f.totalExpenses || 0) + paidSal);
-          if (paidSal > 0) S.addLedgerEntry(state, 'upgrade', 'Tailor Salaries', `${f.tailors.length} staff · ${monthsDue}mo`, -paidSal);
-          changed = true;
-        }
-
         // Electricity bill (scales with machines only; unpaid goes to owedElec and auto-deducts from sales, NO factory seal)
+        // NOTE: Tailor salaries are accrued hourly in step 2b below (no monthly lump-sum double-charge)
         if (f.electricity && r && r.isRunning) {
           const monthlyCost = getDailyElectricityCost(f);
           const dailyDue = Math.round(monthlyCost * (monthsDue / 30));
@@ -477,14 +468,34 @@
       }
     }
 
-    // 3b. Daily machine wear (-1%/working day, 100d renew, 0.5% breakdown chance)
+    // 2b. Hourly Tailor Salary Accrual: Month / (30 * 24) per game hour (1 game hour = 10 min / 24 = 25 real sec)
     const r = getRates(f);
-    if (state.account && r && r.isRunning) {
+    if (f.tailors.length > 0 && dtSec > 0) {
+      const salaryPerRealSec = (f.tailors.length * TAILOR_WAGE_PER_MONTH) / (30 * 24 * 25);
+      f.accruedWages = (Number(f.accruedWages) || 0) + salaryPerRealSec * dtSec;
+      const wholePay = Math.floor(f.accruedWages);
+      if (wholePay >= 1) {
+        f.accruedWages -= wholePay;
+        const paid = Math.min(state.cash, wholePay);
+        if (paid > 0) {
+          state.cash = Math.max(0, Math.round(state.cash - paid));
+          f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
+          changed = true;
+        }
+      }
+    }
+
+    // 3b. Daily machine wear & breakdown (ONLY while machine is actively running; idle machines never break or wear!)
+    if (state.account) {
       const clock = C.getGameClock(state.account.createdAt);
       f.machineSlots.forEach((slot) => {
-        if (!slot.assignedTailorId || slot.broken || slot.needsRenew) return;
-        const t = f.tailors.find((x) => x.id === slot.assignedTailorId);
-        if (!t || t.training) return;
+        const t = slot.assignedTailorId ? f.tailors.find((x) => x.id === slot.assignedTailorId) : null;
+        const slotRunning = Boolean(r && r.isRunning && t && !t.training && !slot.broken && !slot.needsRenew);
+        if (!slotRunning) {
+          // Keep lastWearDay synced while stopped so idle days NEVER accumulate wear or breakdown chance
+          slot.lastWearDay = clock.day;
+          return;
+        }
         if (!Number.isFinite(Number(slot.lastWearDay))) slot.lastWearDay = clock.day;
         if (clock.day > slot.lastWearDay) {
           const daysWorked = Math.min(10, clock.day - slot.lastWearDay);
@@ -624,12 +635,21 @@
     const f = ensureFactory(app.state);
     const t = f.tailors.find((x) => x.id === tailorId);
     if (!t) return;
+    // Settle any pending accrued salary immediately so nobody can unhire to dodge pay
+    const pending = Math.ceil(Number(f.accruedWages) || 0);
+    if (pending > 0 && app.state.cash > 0) {
+      const paid = Math.min(app.state.cash, pending);
+      app.state.cash = Math.max(0, Math.round(app.state.cash - paid));
+      f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
+      f.accruedWages = 0;
+      S.addLedgerEntry(app.state, 'upgrade', `Final Salary: ${t.name}`, 'Settled on unhire', -paid);
+    }
     if (t.assignedMachineId) {
       const slot = f.machineSlots.find((s) => s.id === t.assignedMachineId);
       if (slot) slot.assignedTailorId = null;
     }
     f.tailors = f.tailors.filter((x) => x.id !== tailorId);
-    S.addLedgerEntry(app.state, 'task', `Released ${t.name}`, 'Tailor freed', 0);
+    S.addLedgerEntry(app.state, 'task', `Unhired ${t.name}`, 'Tailor freed', 0);
     U.playSound('click');
     app.onStateChanged();
   }

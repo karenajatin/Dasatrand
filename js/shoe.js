@@ -518,24 +518,12 @@
       }
     }
 
-    // 3. Daily reset + daily salaries (10 real min = 1 game day)
+    // 3. Daily reset (salaries are accrued hourly in step 2b below — no daily lump-sum double-charge)
     if (clock.day > f.lastDailyDay) {
-      const daysPassed = Math.min(3, clock.day - f.lastDailyDay);
       f.lastDailyDay = clock.day;
       f.dailyRevenue = 0;
       f.dailyExpenses = 0;
-      const r0 = getRates(f);
-      const salDue = r0.dailySalary * daysPassed;
-      if (salDue > 0) {
-        const paidSal = Math.min(app.state.cash, salDue);
-        if (paidSal > 0) {
-          app.state.cash = C.roundMoney(app.state.cash - paidSal);
-          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + paidSal);
-          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + paidSal);
-          S.addLedgerEntry(app.state, 'upgrade', 'Shoe Salaries', `${daysPassed}d staff`, -paidSal);
-          changed = true;
-        }
-      }
+      changed = true;
     }
 
     // 3. 6-month rent billing (every 180 game days)
@@ -548,15 +536,33 @@
       }
     }
 
-    // 4. 4-Stage Production Loop + Daily Machine Wear (-1%/working day, 100d renew, 0.5% breakdown)
+    // 2b. Hourly Staff Salary Accrual: Daily Salary / 24 per game hour (1 game hour = 10 min / 24 = 25 real sec)
     const r = getRates(f);
-    if (!r.isRunning) return changed;
+    if (f.employees.length > 0 && dtSec > 0) {
+      const salaryPerRealSec = (f.employees.length * EMPLOYEE_DAILY_SALARY) / (24 * 25);
+      f.accruedWages = (Number(f.accruedWages) || 0) + salaryPerRealSec * dtSec;
+      const wholePay = Math.floor(f.accruedWages);
+      if (wholePay >= 1) {
+        f.accruedWages -= wholePay;
+        const paid = Math.min(app.state.cash, wholePay);
+        if (paid > 0) {
+          app.state.cash = Math.max(0, C.roundMoney(app.state.cash - paid));
+          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + paid);
+          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + paid);
+          changed = true;
+        }
+      }
+    }
 
+    // 4. 4-Stage Production Loop + Daily Machine Wear (ONLY while machine is actively running; idle machines never break!)
     if (app.state.account) {
       f.machineSlots.forEach((slot) => {
-        if (!slot.assignedEmployeeId || slot.broken || slot.needsRenew) return;
-        const e = f.employees.find((x) => x.id === slot.assignedEmployeeId);
-        if (!e || e.training) return;
+        const e = slot.assignedEmployeeId ? f.employees.find((x) => x.id === slot.assignedEmployeeId) : null;
+        const slotRunning = Boolean(r && r.isRunning && e && !e.training && !slot.broken && !slot.needsRenew);
+        if (!slotRunning) {
+          slot.lastWearDay = clock.day;
+          return;
+        }
         if (!Number.isFinite(Number(slot.lastWearDay))) slot.lastWearDay = clock.day;
         if (clock.day > slot.lastWearDay) {
           const daysWorked = Math.min(10, clock.day - slot.lastWearDay);
@@ -574,6 +580,7 @@
         }
       });
     }
+    if (!r.isRunning) return changed;
 
     f.progressSec = (Number(f.progressSec) || 0) + Math.max(0, dtSec);
     if (f.progressSec >= r.prodTimeSec) {
@@ -671,12 +678,21 @@
     const f = ensureShoe(app.state);
     const e = f.employees.find((x) => x.id === empId);
     if (!e) return;
+    // Settle any pending accrued salary immediately so nobody can unhire to dodge pay
+    const pending = Math.ceil(Number(f.accruedWages) || 0);
+    if (pending > 0 && app.state.cash > 0) {
+      const paid = Math.min(app.state.cash, pending);
+      app.state.cash = Math.max(0, C.roundMoney(app.state.cash - paid));
+      f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + paid);
+      f.accruedWages = 0;
+      S.addLedgerEntry(app.state, 'upgrade', `Final Salary: ${e.name}`, 'Settled on unhire', -paid);
+    }
     if (e.assignedMachineId) {
       const slot = f.machineSlots.find((s) => s.id === e.assignedMachineId);
       if (slot) slot.assignedEmployeeId = null;
     }
     f.employees = f.employees.filter((x) => x.id !== empId);
-    S.addLedgerEntry(app.state, 'task', `Released ${e.name}`, 'Staff freed', 0);
+    S.addLedgerEntry(app.state, 'task', `Unhired ${e.name}`, 'Staff freed', 0);
     U.playSound('click');
     app.onStateChanged();
   }
