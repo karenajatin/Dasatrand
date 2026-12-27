@@ -38,15 +38,15 @@
   });
 
   const INFRA_ITEMS = {
-    electricity: { id: 'electricity', name: 'Electricity Line', cost: 60, icon: 'zap' },
-    wiring: { id: 'wiring', name: 'Basic Wiring', cost: 40, icon: 'cpu' }
+    electricity: { id: 'electricity', name: 'Electricity Line', baseCost: 60, perMachineCost: 100, countKey: 'elecMachines', icon: 'zap' },
+    wiring: { id: 'wiring', name: 'Basic Wiring', baseCost: 40, perMachineCost: 60, countKey: 'wiredMachines', icon: 'cpu' }
   };
 
-  // Modular machinery (FIXED base price — never inflates when buying more; doubled speeds 8/28/88)
+  // Modular machinery (FIXED base price — 5x scaled; repair & renew auto-scale with baseCost)
   const MACHINES = {
-    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.0, speedPerMin: 8, size: 1, unlockTier: 1, elecPerMonth: 150, trainMult: 1, icon: 'edit' },
-    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 280, growth: 1.0, speedPerMin: 28, size: 2, unlockTier: 3, elecPerMonth: 450, trainMult: 3.5, icon: 'settings' },
-    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 880, growth: 1.0, speedPerMin: 88, size: 4, unlockTier: 7, elecPerMonth: 1200, trainMult: 11, icon: 'layers' }
+    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 400, growth: 1.0, speedPerMin: 8, size: 1, unlockTier: 1, elecPerMonth: 150, trainMult: 1, icon: 'edit' },
+    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 1400, growth: 1.0, speedPerMin: 28, size: 2, unlockTier: 3, elecPerMonth: 450, trainMult: 3.5, icon: 'settings' },
+    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 4400, growth: 1.0, speedPerMin: 88, size: 4, unlockTier: 7, elecPerMonth: 1200, trainMult: 11, icon: 'layers' }
   };
   const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity rate basis (charged 1/30 daily while working)
@@ -84,6 +84,8 @@
       spaceLots: [],          // [{ tier, buyCost, boughtDay }] for +1%/day appreciation
       electricity: false,
       wiring: false,
+      elecMachines: 0,
+      wiredMachines: 0,
       autoPayElec: true,
       powerOn: true,
       unpaidElecDays: 0,
@@ -201,8 +203,34 @@
         f.spaceLots.push({ tier: t.tier, buyCost: t.buyCost, boughtDay: curDay });
       }
     });
+    if (f.elecMachines === undefined) {
+      f.elecMachines = f.electricity ? Math.max(1, getTotalMachines(f)) : 0;
+    }
+    if (f.wiredMachines === undefined) {
+      f.wiredMachines = f.wiring ? Math.max(1, getTotalMachines(f)) : 0;
+    }
+    f.electricity = Number(f.elecMachines) > 0;
+    f.wiring = Number(f.wiredMachines) > 0;
     syncMachineSlots(f);
     return f;
+  }
+
+  function getInfraUpgradeInfo(f, infraId) {
+    const def = INFRA_ITEMS[infraId];
+    if (!def) return { installed: 0, needed: 1, missing: 0, cost: 0, covered: true };
+    const totalMachines = getTotalMachines(f);
+    const needed = Math.max(1, totalMachines);
+    const installed = Math.max(0, Math.floor(Number(f[def.countKey]) || 0));
+    const missing = Math.max(0, needed - installed);
+    let cost = 0;
+    if (missing > 0) {
+      if (installed === 0) {
+        cost = def.baseCost + Math.max(0, missing - 1) * def.perMachineCost;
+      } else {
+        cost = missing * def.perMachineCost;
+      }
+    }
+    return { installed, needed, missing, cost, covered: missing === 0 && installed > 0 };
   }
 
   function getTotalSpaceCapacity(f) {
@@ -370,7 +398,9 @@
     const activeTailors = f.tailors.filter((t) => !t.training);
     const mat = MATERIALS[f.activeMaterial] || MATERIALS.cotton;
     const matStock = f.materials[mat.id] || 0;
-    const powerActive = Boolean(f.electricity) && f.powerOn !== false && !f.sealed;
+    const elecInfo = getInfraUpgradeInfo(f, 'electricity');
+    const wireInfo = getInfraUpgradeInfo(f, 'wiring');
+    const powerActive = elecInfo.covered && f.powerOn !== false && !f.sealed;
     const dailyElectricity = getDailyElectricityCost(f);
 
     // Production ONLY runs on working, non-broken, non-expired machine slots with an assigned tailor who is NOT training
@@ -392,7 +422,7 @@
     const checks = {
       space: Boolean(space),
       electricity: powerActive,
-      wiring: Boolean(f.wiring),
+      wiring: wireInfo.covered,
       machines: totalMachines > 0,
       tailors: workingSlots > 0,
       materials: matStock > 0
@@ -545,46 +575,6 @@
     }
 
     // 4. Production Loop (whole units added every second when >= 1, accumulated smoothly when < 1)
-    // Automation Rules: Auto-Repair, Auto-Renew, Auto-Buy active raw material
-    if (f.autoRepair) {
-      f.machineSlots.forEach((slot) => {
-        if (!slot.broken) return;
-        const cost = Math.max(1, Math.round(slot.repairCost || 0));
-        if (state.cash >= cost) {
-          state.cash = Math.round(state.cash - cost);
-          f.totalExpenses = Math.round((f.totalExpenses || 0) + cost);
-          slot.broken = false;
-          slot.repairCost = 0;
-          changed = true;
-        }
-      });
-    }
-    if (f.autoRenew) {
-      f.machineSlots.forEach((slot) => {
-        if (!slot.needsRenew) return;
-        const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 100;
-        const cost = Math.round(base * 0.2);
-        if (state.cash >= cost) {
-          state.cash = Math.round(state.cash - cost);
-          f.totalExpenses = Math.round((f.totalExpenses || 0) + cost);
-          slot.workingDays = 0;
-          slot.needsRenew = false;
-          changed = true;
-        }
-      });
-    }
-    if (f.autoBuyMat && r && r.mat) {
-      const matStockNow = f.materials[r.mat.id] || 0;
-      const buyQty = 100;
-      const buyCost = r.mat.buyCost * buyQty;
-      if (matStockNow < 10 && state.cash >= buyCost) {
-        state.cash = Math.round(state.cash - buyCost);
-        f.totalExpenses = Math.round((f.totalExpenses || 0) + buyCost);
-        f.materials[r.mat.id] = matStockNow + buyQty;
-        changed = true;
-      }
-    }
-
     if (r.isRunning && r.unitsPerMin > 0) {
       const unitsPerSec = r.unitsPerMin / 60;
       f.progress = (Number(f.progress) || 0) + unitsPerSec * Math.max(0, dtSec);
@@ -660,11 +650,13 @@
   function buyInfra(app, infraId) {
     const f = ensureFactory(app.state);
     const def = INFRA_ITEMS[infraId];
-    if (!def || f[infraId]) return;
-    if (!spend(app.state, f, def.cost, `Setup: ${def.name}`, 'Factory infrastructure')) return;
+    if (!def) return;
+    const info = getInfraUpgradeInfo(f, infraId);
+    if (info.missing <= 0) return;
+    if (!spend(app.state, f, info.cost, `Power: ${def.name}`, `Covered ${info.needed} machine(s)`)) return;
+    f[def.countKey] = info.needed;
     f[infraId] = true;
     U.playSound('upgrade');
-    U.showToast('Installed', def.name, 'success');
     app.onStateChanged();
   }
 
@@ -961,8 +953,8 @@
   function renderOverview(f, r) {
     const gateHtml = [
       { label: 'Space', ok: r.checks.space, tab: 'space' },
-      { label: 'Power', ok: r.checks.electricity, tab: f.owedElec > 0 ? 'overview' : 'space' },
-      { label: 'Wiring', ok: r.checks.wiring, tab: 'space' },
+      { label: 'Power', ok: r.checks.electricity, tab: f.owedElec > 0 ? 'overview' : 'power' },
+      { label: 'Wiring', ok: r.checks.wiring, tab: 'power' },
       { label: 'Machine', ok: r.checks.machines, tab: 'machines' },
       { label: 'Assigned', ok: r.checks.tailors, tab: 'floor' },
       { label: 'Material', ok: r.checks.materials, tab: 'materials' }
@@ -1035,24 +1027,50 @@
     `;
   }
 
-  function renderSpace(state, f) {
+  function renderPower(state, f, r) {
+    const totalMachines = getTotalMachines(f);
     const infraHtml = Object.values(INFRA_ITEMS).map((item) => {
-      const done = Boolean(f[item.id]);
-      const can = state.cash >= item.cost;
+      const info = getInfraUpgradeInfo(f, item.id);
+      const can = state.cash >= info.cost;
+      const statusText = info.covered
+        ? `Covered ${info.installed}/${info.needed} machine${info.needed === 1 ? '' : 's'}`
+        : `Covered ${info.installed}/${info.needed} · +${info.missing} needed (${U.formatMoney(item.perMachineCost)}/extra machine)`;
+      const btnLabel = info.installed === 0
+        ? `Install ${U.formatMoney(info.cost)}`
+        : `Upgrade +${info.missing} · ${U.formatMoney(info.cost)}`;
       return `
-        <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:${info.covered ? 'rgba(52,211,153,0.45)' : 'rgba(245,158,11,0.45)'};">
           <div style="display:flex;align-items:center;gap:10px;">
-            <span style="color:${done ? 'var(--green-400)' : 'var(--amber-400)'};">${U.icon(item.icon)}</span>
+            <span style="color:${info.covered ? 'var(--green-400)' : 'var(--amber-400)'};">${U.icon(item.icon)}</span>
             <div>
               <strong style="font-size:14px;">${item.name}</strong>
-              <div class="text-muted" style="font-size:12px;">${done ? 'Installed' : `One-time · ${U.formatMoney(item.cost)}`}</div>
+              <div class="text-muted tabular" style="font-size:12px;">${statusText}</div>
+              <div class="text-muted tabular" style="font-size:11px;">Base: ${U.formatMoney(item.baseCost)} (1st machine) · +${U.formatMoney(item.perMachineCost)} per extra machine</div>
             </div>
           </div>
-          ${done ? `<span class="tag tag-green">ON</span>` : `<button type="button" class="btn btn-sm btn-primary" data-buy-infra="${item.id}" ${can ? '' : 'disabled'}>Install ${U.formatMoney(item.cost)}</button>`}
+          ${info.covered
+            ? `<span class="tag tag-green">ON (${info.installed}/${info.needed})</span>`
+            : `<button type="button" class="btn btn-sm btn-primary" data-buy-infra="${item.id}" ${can ? '' : 'disabled'}>${btnLabel}</button>`
+          }
         </div>
       `;
     }).join('');
 
+    return `
+      <div class="stack-md">
+        <div class="card" style="padding:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:14px;">Power &amp; Wiring Department</strong>
+            <div class="text-muted tabular" style="font-size:12px;">Total machines: ${totalMachines} · Monthly bill: ${U.formatMoney(r.dailyElectricity)}/mo</div>
+          </div>
+          <span class="tag ${r.checks.electricity && r.checks.wiring ? 'tag-green' : 'tag-amber'}">${r.checks.electricity && r.checks.wiring ? 'Fully Powered' : 'Upgrade Required'}</span>
+        </div>
+        <div class="stack-md">${infraHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderSpace(state, f) {
     const cap = getTotalSpaceCapacity(f);
     const usedUnits = getUsedSpaceUnits(f);
     const curDay = state.account ? C.getGameClock(state.account.createdAt).day : 1;
@@ -1092,7 +1110,6 @@
     return `
       <div class="stack-md">
         <div class="tag tag-blue tabular" style="align-self:flex-start;">Total Capacity: ${cap.maxUnits} units · ${cap.maxTailors} tailors (${cap.totalCount} spaces)</div>
-        <div class="grid-2">${infraHtml}</div>
         <div class="grid-2">${tiersHtml}</div>
       </div>
     `;
@@ -1495,11 +1512,6 @@
         </div>
 
         <div class="card stack-md" style="padding:12px;">
-          <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-weight:600;">
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="fac-auto-repair" ${f.autoRepair ? 'checked' : ''} /> Auto-Repair</label>
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="fac-auto-renew" ${f.autoRenew ? 'checked' : ''} /> Auto-Renew</label>
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="fac-auto-buymat" ${f.autoBuyMat ? 'checked' : ''} /> Auto-Buy +100 Material</label>
-          </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn btn-sm btn-primary" id="fac-bulk-assign" ${idleTailors.length > 0 && emptySlots.length > 0 ? '' : 'disabled'}>Auto-Assign Free</button>
             <select class="select" id="fac-fill-level" style="padding:5px 8px;font-size:12px;max-width:130px;">
@@ -1542,6 +1554,7 @@
     `;
     const tabs = [
       { id: 'space', label: 'Space' },
+      { id: 'power', label: 'Power' },
       { id: 'machines', label: 'Machines' },
       { id: 'tailors', label: 'Tailors' },
       { id: 'materials', label: 'Materials' }
@@ -1551,6 +1564,7 @@
     if (activeTab === 'overview') body = renderOverview(f, r);
     else if (activeTab === 'floor') body = renderFloor(app.state, f, r);
     else if (activeTab === 'space') body = renderSpace(app.state, f);
+    else if (activeTab === 'power') body = renderPower(app.state, f, r);
     else if (activeTab === 'machines') body = renderMachines(app.state, f, r);
     else if (activeTab === 'tailors') body = renderTailors(app.state, f, r);
     else if (activeTab === 'materials') body = renderMaterials(app.state, f);
@@ -1633,12 +1647,6 @@
     });
     const bulkHireFill = document.getElementById('fac-bulk-hirefill');
     if (bulkHireFill) bulkHireFill.addEventListener('click', () => bulkHireAndFill(app, selectedHireLevel));
-    const autoRep = document.getElementById('fac-auto-repair');
-    if (autoRep) autoRep.addEventListener('change', (e) => { f.autoRepair = e.target.checked; S.saveState(app.state); });
-    const autoRen = document.getElementById('fac-auto-renew');
-    if (autoRen) autoRen.addEventListener('change', (e) => { f.autoRenew = e.target.checked; S.saveState(app.state); });
-    const autoBM = document.getElementById('fac-auto-buymat');
-    if (autoBM) autoBM.addEventListener('change', (e) => { f.autoBuyMat = e.target.checked; S.saveState(app.state); });
     const bulkAssign = document.getElementById('fac-bulk-assign');
     if (bulkAssign) bulkAssign.addEventListener('click', () => bulkAutoAssign(app));
     const bulkRemove = document.getElementById('fac-bulk-remove');

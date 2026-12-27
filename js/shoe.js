@@ -43,16 +43,16 @@
   });
 
   const INFRA_ITEMS = {
-    electricity: { id: 'electricity', name: 'Electricity Line', cost: 1000, icon: 'zap' },
-    wiring: { id: 'wiring', name: 'Basic Wiring', cost: 500, icon: 'cpu' }
+    electricity: { id: 'electricity', name: 'Electricity Line', baseCost: 1000, perMachineCost: 200, countKey: 'elecMachines', icon: 'zap' },
+    wiring: { id: 'wiring', name: 'Basic Wiring', baseCost: 500, perMachineCost: 120, countKey: 'wiredMachines', icon: 'cpu' }
   };
 
-  // 4 Modular Machines (Price matched to stage work time: $1,200 per minute of stage work)
+  // 4 Modular Machines (5x scaled; repair & renew auto-scale with baseCost)
   const MACHINES = {
-    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials (2m)', baseCost: 2400, growth: 1.15, size: 1, icon: 'scissors' },
-    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body (3m)', baseCost: 3600, growth: 1.15, size: 2, icon: 'edit' },
-    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles (2m)', baseCost: 2400, growth: 1.15, size: 3, icon: 'layers' },
-    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging (1m)', baseCost: 1200, growth: 1.15, size: 1, icon: 'sparkles' }
+    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials (2m)', baseCost: 12000, growth: 1.15, size: 1, icon: 'scissors' },
+    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body (3m)', baseCost: 18000, growth: 1.15, size: 2, icon: 'edit' },
+    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles (2m)', baseCost: 12000, growth: 1.15, size: 3, icon: 'layers' },
+    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging (1m)', baseCost: 6000, growth: 1.15, size: 1, icon: 'sparkles' }
   };
   const MACHINE_ORDER = ['cutting', 'stitching', 'soling', 'finishing'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity bill (30 game days)
@@ -99,6 +99,8 @@
       spaceLots: [], // [{ tier, buyCost, boughtDay }] for +1%/day appreciation
       electricity: false,
       wiring: false,
+      elecMachines: 0,
+      wiredMachines: 0,
       autoPayElec: true,
       powerOn: true,
       unpaidElecDays: 0,
@@ -218,8 +220,34 @@
         f.spaceLots.push({ tier: t.tier, buyCost: t.buyCost, boughtDay: curDay });
       }
     });
+    if (f.elecMachines === undefined) {
+      f.elecMachines = f.electricity ? Math.max(1, getTotalMachines(f)) : 0;
+    }
+    if (f.wiredMachines === undefined) {
+      f.wiredMachines = f.wiring ? Math.max(1, getTotalMachines(f)) : 0;
+    }
+    f.electricity = Number(f.elecMachines) > 0;
+    f.wiring = Number(f.wiredMachines) > 0;
     syncMachineSlots(f);
     return f;
+  }
+
+  function getInfraUpgradeInfo(f, infraId) {
+    const def = INFRA_ITEMS[infraId];
+    if (!def) return { installed: 0, needed: 1, missing: 0, cost: 0, covered: true };
+    const totalMachines = getTotalMachines(f);
+    const needed = Math.max(1, totalMachines);
+    const installed = Math.max(0, Math.floor(Number(f[def.countKey]) || 0));
+    const missing = Math.max(0, needed - installed);
+    let cost = 0;
+    if (missing > 0) {
+      if (installed === 0) {
+        cost = def.baseCost + Math.max(0, missing - 1) * def.perMachineCost;
+      } else {
+        cost = missing * def.perMachineCost;
+      }
+    }
+    return { installed, needed, missing, cost, covered: missing === 0 && installed > 0 };
   }
 
   function getTotalSpaceCapacity(f) {
@@ -369,7 +397,9 @@
     const totalMachines = getTotalMachines(f);
     const allTypes = hasAllMachineTypes(f);
     const mat = MATERIALS[f.activeMaterial] || MATERIALS.basic;
-    const powerActive = Boolean(f.electricity) && f.powerOn !== false && !f.sealed;
+    const elecInfo = getInfraUpgradeInfo(f, 'electricity');
+    const wireInfo = getInfraUpgradeInfo(f, 'wiring');
+    const powerActive = elecInfo.covered && f.powerOn !== false && !f.sealed;
 
     // Count actively staffed (assigned & NOT training) slots per stage
     const activeByStage = { cutting: 0, stitching: 0, soling: 0, finishing: 0 };
@@ -390,7 +420,7 @@
     const checks = {
       space: Boolean(space),
       electricity: powerActive,
-      wiring: Boolean(f.wiring),
+      wiring: wireInfo.covered,
       machines: allTypes,
       employees: allStagesStaffed,
       materials: (f.materials[mat.id] || 0) >= 1
@@ -650,11 +680,13 @@
   function buyInfra(app, infraId) {
     const f = ensureShoe(app.state);
     const def = INFRA_ITEMS[infraId];
-    if (!def || f[infraId]) return;
-    if (!spend(app.state, f, def.cost, def.name, 'Shoe setup')) return;
+    if (!def) return;
+    const info = getInfraUpgradeInfo(f, infraId);
+    if (info.missing <= 0) return;
+    if (!spend(app.state, f, info.cost, `Power: ${def.name}`, `Covered ${info.needed} machine(s)`)) return;
+    f[def.countKey] = info.needed;
     f[infraId] = true;
     U.playSound('success');
-    U.showToast('Setup Done', def.name, 'success');
     app.onStateChanged();
   }
 
@@ -944,7 +976,7 @@
     const dailyProfit = C.roundMoney((f.dailyRevenue || 0) - (f.dailyExpenses || 0));
     const chips = [
       { label: 'Space', ok: r.checks.space, tab: 'space' },
-      { label: 'Power', ok: r.checks.electricity && r.checks.wiring, tab: 'space' },
+      { label: 'Power', ok: r.checks.electricity && r.checks.wiring, tab: 'power' },
       { label: '4 Machines', ok: r.checks.machines, tab: 'machines' },
       { label: '4 Stages Staffed', ok: r.checks.employees, tab: 'floor' },
       { label: 'Material', ok: r.checks.materials, tab: 'materials' }
@@ -1018,26 +1050,50 @@
     `;
   }
 
-  function renderSpace(state, f) {
+  function renderPower(state, f, r) {
+    const totalMachines = getTotalMachines(f);
     const infraHtml = Object.values(INFRA_ITEMS).map((item) => {
-      const done = Boolean(f[item.id]);
+      const info = getInfraUpgradeInfo(f, item.id);
+      const can = state.cash >= info.cost;
+      const statusText = info.covered
+        ? `Covered ${info.installed}/${info.needed} machine${info.needed === 1 ? '' : 's'}`
+        : `Covered ${info.installed}/${info.needed} · +${info.missing} needed (${U.formatMoney(item.perMachineCost)}/extra machine)`;
+      const btnLabel = info.installed === 0
+        ? `Install ${U.formatMoney(info.cost)}`
+        : `Upgrade +${info.missing} · ${U.formatMoney(info.cost)}`;
       return `
-        <div class="card" style="padding:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="kpi-icon ${done ? 'green' : 'amber'}" style="width:32px;height:32px;">${U.icon(item.icon)}</span>
+        <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:${info.covered ? 'rgba(16,185,129,0.5)' : 'rgba(245,158,11,0.45)'};">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="kpi-icon ${info.covered ? 'green' : 'amber'}" style="width:34px;height:34px;">${U.icon(item.icon)}</span>
             <div>
-              <strong style="font-size:13px;">${item.name}</strong>
-              <div style="font-size:11px;color:var(--text-muted);">${done ? 'Installed' : U.formatMoney(item.cost)}</div>
+              <strong style="font-size:14px;">${item.name}</strong>
+              <div class="text-muted tabular" style="font-size:12px;">${statusText}</div>
+              <div class="text-muted tabular" style="font-size:11px;">Base: ${U.formatMoney(item.baseCost)} (1st machine) · +${U.formatMoney(item.perMachineCost)} per extra machine</div>
             </div>
           </div>
-          ${done
-            ? `<span class="tag tag-green">Done</span>`
-            : `<button type="button" class="btn btn-sm btn-primary" data-shoe-infra="${item.id}" ${state.cash < item.cost ? 'disabled' : ''}>Setup</button>`
+          ${info.covered
+            ? `<span class="tag tag-green">ON (${info.installed}/${info.needed})</span>`
+            : `<button type="button" class="btn btn-sm btn-primary" data-shoe-infra="${item.id}" ${can ? '' : 'disabled'}>${btnLabel}</button>`
           }
         </div>
       `;
     }).join('');
 
+    return `
+      <div class="stack-md">
+        <div class="card" style="padding:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:14px;">Power &amp; Wiring Department</strong>
+            <div class="text-muted tabular" style="font-size:12px;">Total machines: ${totalMachines} · Daily bill: ${U.formatMoney(r.dailyElectricity)}/d</div>
+          </div>
+          <span class="tag ${r.checks.electricity && r.checks.wiring ? 'tag-green' : 'tag-amber'}">${r.checks.electricity && r.checks.wiring ? 'Fully Powered' : 'Upgrade Required'}</span>
+        </div>
+        <div class="stack-md">${infraHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderSpace(state, f) {
     const cap = getTotalSpaceCapacity(f);
     const usedUnits = getUsedSpaceUnits(f);
     const curDay = state.account ? C.getGameClock(state.account.createdAt).day : 1;
@@ -1077,7 +1133,6 @@
     return `
       <div class="stack-md">
         <div class="tag tag-blue tabular" style="align-self:flex-start;">Total Capacity: ${cap.maxUnits} units · ${cap.maxEmployees} staff (${cap.totalCount} spaces)</div>
-        <div class="grid-2">${infraHtml}</div>
         <div class="grid-2">${tiersHtml}</div>
       </div>
     `;
@@ -1430,6 +1485,7 @@
     const r = getRates(f);
     const tabs = [
       { id: 'space', label: 'Space' },
+      { id: 'power', label: 'Power' },
       { id: 'machines', label: 'Machinery' },
       { id: 'materials', label: 'Raw Materials' },
       { id: 'employees', label: 'Employees' }
@@ -1438,6 +1494,7 @@
     let body = '';
     if (activeTab === 'floor') body = renderFloor(app.state, f, r);
     else if (activeTab === 'space') body = renderSpace(app.state, f);
+    else if (activeTab === 'power') body = renderPower(app.state, f, r);
     else if (activeTab === 'machines') body = renderMachines(app.state, f, r);
     else if (activeTab === 'materials') body = renderMaterials(app.state, f);
     else if (activeTab === 'employees') body = renderEmployees(app.state, f, r);
