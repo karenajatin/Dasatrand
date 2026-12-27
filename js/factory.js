@@ -799,7 +799,6 @@
             Electricity: $${ELEC_BASE_COST}/mo base + machines (charged 1/30 daily while working) · Salaries: ${U.formatMoney(f.tailors.length * TAILOR_WAGE_PER_MONTH)}/mo
           </div>
 
-          <div class="progress-bar" style="height:10px;margin-bottom:12px;"><div id="fac-progress-fill" class="progress-fill ${r.isRunning ? 'live-flow' : ''}" style="width:${r.isRunning ? '100%' : '0%'}"></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${gateHtml}<span class="tag tag-blue tabular">Rent Day ${(f.lastBilledDay || 1) + BILLING_PERIOD_DAYS}</span></div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border-subtle);">
@@ -944,8 +943,12 @@
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <strong>${U.escapeHtml(t.name)}</strong>
                 <div style="display:flex;align-items:center;gap:6px;">
-                  ${busy ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)} · Paused</span>` : `<span class="tag tag-green">Active</span>`}
-                  <button type="button" class="btn btn-sm btn-danger" data-fire-tailor="${t.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Fire</button>
+                  ${busy
+                    ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)}</span>`
+                    : t.assignedMachineId
+                      ? `<span class="tag tag-green">Working</span>`
+                      : `<span class="tag tag-amber">Free</span>`}
+                  <button type="button" class="btn btn-sm btn-danger" data-fire-tailor="${t.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Unhire</button>
                 </div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -965,7 +968,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Salary ${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo</span>
           <button type="button" class="btn btn-primary" id="fac-hire-btn" ${canHire ? '' : 'disabled'}>
-            Hire Tailor (Free)
+            Hire Tailor
           </button>
         </div>
         <div class="grid-2">${listHtml}</div>
@@ -1170,7 +1173,7 @@
       b.addEventListener('click', () => {
         const tid = b.getAttribute('data-fire-tailor');
         const t = f.tailors.find((x) => x.id === tid);
-        if (t && window.confirm(`Release ${t.name}?`)) fireTailor(app, tid);
+        if (t && window.confirm(`Unhire ${t.name}?`)) fireTailor(app, tid);
       });
     });
     container.querySelectorAll('[data-train]').forEach((b) => {

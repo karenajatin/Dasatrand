@@ -847,9 +847,6 @@
 
         ${powerBanner}
 
-        <div class="progress-bar" style="height:10px;">
-          <div id="shoe-progress-fill" class="progress-fill ${r.isRunning ? 'live-flow' : ''}" style="width:${r.isRunning ? r.stageInfo.pct : 0}%;transition:width 0.35s linear;"></div>
-        </div>
         <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);" class="tabular">
           <span>${r.stageInfo.stage} · ${r.stageInfo.pct}% (${formatTrainTime(r.prodTimeSec)}/pair)</span>
           <span>Power ${U.formatMoney(r.dailyElectricity)}/d · Pair ${U.formatMoney(r.unitSellPrice)}</span>
@@ -1025,8 +1022,12 @@
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <strong>${U.escapeHtml(e.name)}</strong>
                 <div style="display:flex;align-items:center;gap:6px;">
-                  ${busy ? `<span class="tag tag-amber tabular">${SKILLS[e.training.skill].name} ${formatTrainTime(leftSec)} · Paused</span>` : `<span class="tag tag-green">Active</span>`}
-                  <button type="button" class="btn btn-sm btn-danger" data-shoe-fire="${e.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Fire</button>
+                  ${busy
+                    ? `<span class="tag tag-amber tabular">${SKILLS[e.training.skill].name} ${formatTrainTime(leftSec)}</span>`
+                    : e.assignedMachineId
+                      ? `<span class="tag tag-green">Working</span>`
+                      : `<span class="tag tag-amber">Free</span>`}
+                  <button type="button" class="btn btn-sm btn-danger" data-shoe-fire="${e.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Unhire</button>
                 </div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">${skillBtns}</div>
@@ -1039,7 +1040,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="tag tag-muted tabular">Staff: ${f.employees.length} / ${maxE} · Salary ${U.formatMoney(EMPLOYEE_DAILY_SALARY)}/day</span>
           <button type="button" class="btn btn-primary btn-sm" id="shoe-hire-btn" ${canHire ? '' : 'disabled'}>
-            Hire Staff (Free)
+            Hire Staff
           </button>
         </div>
         <div class="grid-2">${listHtml}</div>
@@ -1231,7 +1232,7 @@
         const eid = b.getAttribute('data-shoe-fire');
         const f = ensureShoe(app.state);
         const e = f.employees.find((x) => x.id === eid);
-        if (e && window.confirm(`Release ${e.name}?`)) fireEmployee(app, eid);
+        if (e && window.confirm(`Unhire ${e.name}?`)) fireEmployee(app, eid);
       });
     });
     container.querySelectorAll('[data-shoe-train]').forEach((b) => {
