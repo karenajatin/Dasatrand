@@ -514,13 +514,14 @@
       });
     }
 
-    // 4. Production Loop
+    // 4. Production Loop (whole units added every second when >= 1, accumulated smoothly when < 1)
     if (r.isRunning && r.unitsPerMin > 0) {
-      f.progress = (Number(f.progress) || 0) + (r.unitsPerMin * Math.max(0, dtSec)) / 60;
-      let makeCount = Math.floor(f.progress);
+      const unitsPerSec = r.unitsPerMin / 60;
+      f.progress = (Number(f.progress) || 0) + unitsPerSec * Math.max(0, dtSec);
+      let makeCount = Math.floor(f.progress + 1e-9);
       if (makeCount > r.matStock) makeCount = r.matStock;
       if (makeCount > 0) {
-        f.progress -= makeCount;
+        f.progress = Math.max(0, f.progress - makeCount);
         if (r.matStock - makeCount <= 0) f.progress = 0;
         f.materials[r.mat.id] -= makeCount;
         f.totalProduced = (f.totalProduced || 0) + makeCount;
