@@ -66,21 +66,60 @@
   };
   const MATERIAL_ORDER = ['basic', 'standard', 'premium', 'luxury'];
 
-  // Employee Skills (Max Level 10 per skill, doubling training time per level)
-  const SKILLS = {
-    cutting: { id: 'cutting', name: 'Cutting', desc: 'Reduces waste', trainCost: 500 },
-    stitching: { id: 'stitching', name: 'Stitching', desc: 'Increases speed', trainCost: 700 },
-    soling: { id: 'soling', name: 'Soling', desc: 'Improves quality', trainCost: 600 },
-    design: { id: 'design', name: 'Design', desc: 'Boosts sell price', trainCost: 1000 }
+  // 4 Specialist Staff Types — 10 Pre-Trained Levels Each (No Training System)
+  const STAFF_TYPES = {
+    cutting: { id: 'cutting', name: 'Cutter', desc: 'Reduces waste', skillKey: 'cutting', baseSalary: 200 },
+    stitching: { id: 'stitching', name: 'Stitcher', desc: 'Increases speed', skillKey: 'stitching', baseSalary: 240 },
+    soling: { id: 'soling', name: 'Soler', desc: 'Improves quality', skillKey: 'soling', baseSalary: 220 },
+    finishing: { id: 'finishing', name: 'Finisher', desc: 'Boosts sell price', skillKey: 'design', baseSalary: 280 }
   };
-  const SKILL_ORDER = ['cutting', 'stitching', 'soling', 'design'];
-  const MAX_SKILL_LEVEL = 10;
+  const STAFF_TYPE_ORDER = ['cutting', 'stitching', 'soling', 'finishing'];
+  const MAX_STAFF_LEVEL = 10;
+  const HIRE_FEES = [0, 600, 1400, 2600, 4200, 6500, 9500, 13500, 18500, 25000];
+  const SALARY_MULTS = [1, 1.35, 1.75, 2.2, 2.75, 3.4, 4.15, 5.0, 6.0, 7.2];
+  const UNLOCK_TIERS = [1, 1, 2, 3, 5, 7, 9, 12, 15, 18];
+
+  function getStaffLevelDef(typeId, level) {
+    const tDef = STAFF_TYPES[typeId] || STAFF_TYPES.cutting;
+    const lv = Math.max(1, Math.min(MAX_STAFF_LEVEL, Math.floor(Number(level) || 1)));
+    return {
+      type: tDef.id,
+      typeName: tDef.name,
+      desc: tDef.desc,
+      skillKey: tDef.skillKey,
+      level: lv,
+      hireFee: HIRE_FEES[lv - 1],
+      salary: Math.round(tDef.baseSalary * SALARY_MULTS[lv - 1]),
+      unlockTier: UNLOCK_TIERS[lv - 1],
+      bonusPct: (lv - 1) * 15
+    };
+  }
+
+  function inferEmployeeMeta(e) {
+    if (e && STAFF_TYPES[e.type] && Number.isFinite(Number(e.level))) {
+      return { type: e.type, level: Math.max(1, Math.min(MAX_STAFF_LEVEL, Math.floor(Number(e.level)))) };
+    }
+    const sk = (e && e.skills) || {};
+    let bestType = 'cutting';
+    let bestLv = Math.max(1, Number(sk.cutting) || 1);
+    if ((Number(sk.stitching) || 1) > bestLv) { bestType = 'stitching'; bestLv = Number(sk.stitching); }
+    if ((Number(sk.soling) || 1) > bestLv) { bestType = 'soling'; bestLv = Number(sk.soling); }
+    if ((Number(sk.design) || 1) > bestLv) { bestType = 'finishing'; bestLv = Number(sk.design); }
+    return { type: bestType, level: Math.max(1, Math.min(MAX_STAFF_LEVEL, Math.floor(bestLv))) };
+  }
+
+  function getEmployeeSalary(e) {
+    const meta = inferEmployeeMeta(e);
+    return getStaffLevelDef(meta.type, meta.level).salary;
+  }
+
+  // Legacy alias so external references stay safe
+  const SKILLS = STAFF_TYPES;
 
   const EMPLOYEE_NAMES = [
     'Arjun', 'Kavita', 'Nikhil', 'Pooja', 'Rahul', 'Sneha', 'Manish', 'Divya',
     'Ramesh', 'Komal', 'Sagar', 'Nisha', 'Deepak', 'Asha', 'Vivek', 'Rekha'
   ];
-  const EMPLOYEE_HIRE_COST = 0; // Free to hire — paid monthly salary instead
   const EMPLOYEE_DAILY_SALARY = 200;
   const ELEC_BASE_COST = 500;
   const ELEC_PER_MACHINE = 100;
@@ -98,7 +137,11 @@
     }
   })();
   let floorFilter = 'all'; // 'all' | 'active' | 'empty' | 'broken' | 'renew'
+  let floorTypeFilter = 'all'; // 'all' | 'cutting' | 'stitching' | 'soling' | 'finishing'
   let floorShowLimit = 25;
+  let employeesShowLimit = 40;
+  let selectedStaffType = 'cutting';
+  let selectedStaffLevel = 1;
 
   function createDefaultShoeState() {
     return {
@@ -180,6 +223,10 @@
       }
     });
     f.employees.forEach((e) => {
+      if (e.training) e.training = null;
+      const meta = inferEmployeeMeta(e);
+      e.type = meta.type;
+      e.level = meta.level;
       if (e.assignedMachineId === undefined) e.assignedMachineId = null;
       if (e.assignedMachineId) {
         const slot = slotById.get(e.assignedMachineId);
@@ -464,7 +511,7 @@
     const rawSellPrice = Math.round(BASE_PAIR_SELL_PRICE * mat.sellMult * qualityMult * designMult);
     const unitSellPrice = Math.max(1, Math.min(MAX_DAILY_INCOME, rawSellPrice));
 
-    const dailySalary = f.employees.length * EMPLOYEE_DAILY_SALARY;
+    const dailySalary = f.employees.reduce((sum, e) => sum + getEmployeeSalary(e), 0);
     const dailyElectricity = getDailyElectricityCost(f);
     const dailyOperatingCost = dailySalary + dailyElectricity;
 
@@ -517,19 +564,7 @@
 
   function tick(app, dtSec) {
     const f = ensureShoe(app.state);
-    const now = Date.now();
     let changed = false;
-
-    // 1. Finish completed employee trainings
-    f.employees.forEach((e) => {
-      if (e.training && now >= e.training.endsAt) {
-        const sk = e.training.skill;
-        e.skills[sk] = Math.min(MAX_SKILL_LEVEL, (e.skills[sk] || 1) + 1);
-        e.training = null;
-        changed = true;
-        U.showToast('Training Done', `${e.name} · ${SKILLS[sk].name} Lv ${e.skills[sk]}`, 'success');
-      }
-    });
 
     const clock = app.state.account ? C.getGameClock(app.state.account.createdAt) : { day: 1 };
 
@@ -591,7 +626,7 @@
     // 2b. Hourly Staff Salary Accrual: Daily Salary / 24 per game hour (1 game hour = 10 min / 24 = 25 real sec)
     const r = getRates(f);
     if (f.employees.length > 0 && dtSec > 0) {
-      const salaryPerRealSec = (f.employees.length * EMPLOYEE_DAILY_SALARY) / (24 * 25);
+      const salaryPerRealSec = r.dailySalary / (24 * 25);
       f.accruedWages = (Number(f.accruedWages) || 0) + salaryPerRealSec * dtSec;
       const wholePay = Math.floor(f.accruedWages);
       if (wholePay >= 1) {
@@ -773,23 +808,35 @@
     app.onStateChanged();
   }
 
-  function hireEmployee(app) {
+  function buildEmployeeObj(typeId, level, idx, assignedMachineId) {
+    const def = getStaffLevelDef(typeId, level);
+    const name = EMPLOYEE_NAMES[idx % EMPLOYEE_NAMES.length] + (idx >= EMPLOYEE_NAMES.length ? ` ${idx + 1}` : '');
+    const skills = { cutting: 1, stitching: 1, soling: 1, design: 1 };
+    skills[def.skillKey] = def.level;
+    return {
+      id: 'emp_' + Date.now().toString(36) + '_' + idx + '_' + Math.random().toString(36).slice(2, 5),
+      name,
+      type: def.type,
+      level: def.level,
+      skills,
+      assignedMachineId: assignedMachineId || null,
+      training: null
+    };
+  }
+
+  function hireEmployee(app, typeId, level) {
     const f = ensureShoe(app.state);
     const cap = getTotalSpaceCapacity(f);
-    if (cap.totalCount <= 0) return;
-    if (f.employees.length >= cap.maxEmployees) return;
-    const idx = f.employees.length;
-    const name = EMPLOYEE_NAMES[idx % EMPLOYEE_NAMES.length] + (idx >= EMPLOYEE_NAMES.length ? ` ${idx + 1}` : '');
-    S.addLedgerEntry(app.state, 'upgrade', `Hired ${name}`, `Salary $${EMPLOYEE_DAILY_SALARY}/day`, 0);
-    f.employees.push({
-      id: 'emp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      name,
-      skills: { cutting: 1, stitching: 1, soling: 1, design: 1 },
-      assignedMachineId: null,
-      training: null
-    });
+    if (cap.totalCount <= 0 || f.employees.length >= cap.maxEmployees) return;
+    const def = getStaffLevelDef(typeId || selectedStaffType, level || selectedStaffLevel);
+    if ((f.spaceTier || 1) < def.unlockTier) return;
+    if (def.hireFee > 0 && !spend(app.state, f, def.hireFee, `Hire ${def.typeName} Lv ${def.level}`, `Salary $${def.salary}/day`)) return;
+    const emp = buildEmployeeObj(def.type, def.level, f.employees.length, null);
+    f.employees.push(emp);
+    if (def.hireFee <= 0) {
+      S.addLedgerEntry(app.state, 'upgrade', `Hired ${emp.name}`, `${def.typeName} Lv ${def.level} · $${def.salary}/day`, 0);
+    }
     U.playSound('success');
-    U.showToast('Hired', name, 'success');
     app.onStateChanged();
   }
 
@@ -1170,34 +1217,53 @@
 
   function bulkAutoAssignShoe(app) {
     const f = ensureShoe(app.state);
-    const freeEmps = f.employees.filter((e) => !e.training && !e.assignedMachineId);
+    const freeEmps = f.employees
+      .filter((e) => !e.assignedMachineId)
+      .sort((a, b) => inferEmployeeMeta(b).level - inferEmployeeMeta(a).level);
     const emptySlots = f.machineSlots.filter((s) => !s.assignedEmployeeId && !s.broken && !s.needsRenew);
-    const pairs = Math.min(freeEmps.length, emptySlots.length);
-    for (let i = 0; i < pairs; i++) {
-      emptySlots[i].assignedEmployeeId = freeEmps[i].id;
-      freeEmps[i].assignedMachineId = emptySlots[i].id;
+    const used = new Set();
+    let pairs = 0;
+    // Pass 1: Match specialist role to machine stage
+    emptySlots.forEach((slot) => {
+      const idx = freeEmps.findIndex((e) => !used.has(e.id) && inferEmployeeMeta(e).type === slot.type);
+      if (idx >= 0) {
+        const e = freeEmps[idx];
+        used.add(e.id);
+        slot.assignedEmployeeId = e.id;
+        e.assignedMachineId = slot.id;
+        pairs++;
+      }
+    });
+    // Pass 2: Fill remaining slots with any leftover free staff
+    const remainingSlots = emptySlots.filter((s) => !s.assignedEmployeeId);
+    const remainingEmps = freeEmps.filter((e) => !used.has(e.id));
+    const extra = Math.min(remainingSlots.length, remainingEmps.length);
+    for (let i = 0; i < extra; i++) {
+      remainingSlots[i].assignedEmployeeId = remainingEmps[i].id;
+      remainingEmps[i].assignedMachineId = remainingSlots[i].id;
+      pairs++;
     }
     if (pairs > 0) { U.playSound('success'); app.onStateChanged(); }
   }
 
-  function bulkHireAndFillShoe(app) {
+  function bulkHireAndFillShoe(app, level) {
     const f = ensureShoe(app.state);
     const cap = getTotalSpaceCapacity(f);
+    const lv = Math.max(1, Math.min(MAX_STAFF_LEVEL, Math.floor(Number(level || selectedStaffLevel) || 1)));
     const emptySlots = f.machineSlots.filter((s) => !s.assignedEmployeeId && !s.broken && !s.needsRenew);
     let hired = 0;
     for (let i = 0; i < emptySlots.length; i++) {
       if (f.employees.length >= cap.maxEmployees) break;
-      const idx = f.employees.length;
-      const name = EMPLOYEE_NAMES[idx % EMPLOYEE_NAMES.length] + (idx >= EMPLOYEE_NAMES.length ? ` ${idx + 1}` : '');
-      const emp = {
-        id: 'emp_' + Date.now().toString(36) + '_' + i + '_' + Math.random().toString(36).slice(2, 5),
-        name,
-        skills: { cutting: 1, stitching: 1, soling: 1, design: 1 },
-        assignedMachineId: emptySlots[i].id,
-        training: null
-      };
+      const slot = emptySlots[i];
+      const def = getStaffLevelDef(slot.type, lv);
+      if (def.hireFee > 0 && app.state.cash < def.hireFee) break;
+      if (def.hireFee > 0) {
+        app.state.cash = C.roundMoney(app.state.cash - def.hireFee);
+        f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + def.hireFee);
+      }
+      const emp = buildEmployeeObj(slot.type, def.level, f.employees.length, slot.id);
       f.employees.push(emp);
-      emptySlots[i].assignedEmployeeId = emp.id;
+      slot.assignedEmployeeId = emp.id;
       hired++;
     }
     if (hired > 0) { U.playSound('success'); app.onStateChanged(); }
@@ -1320,58 +1386,64 @@
   function renderEmployees(state, f, r) {
     const cap = getTotalSpaceCapacity(f);
     const maxE = cap.maxEmployees;
-    const hireCost = getEmployeeHireCost();
-    const canHire = cap.totalCount > 0 && f.employees.length < maxE && state.cash >= hireCost;
-    const now = Date.now();
+    const totalSalary = r.dailySalary;
+    const selDef = getStaffLevelDef(selectedStaffType, selectedStaffLevel);
+    const unlocked = (f.spaceTier || 1) >= selDef.unlockTier;
+    const canHire = cap.totalCount > 0 && f.employees.length < maxE && unlocked && state.cash >= selDef.hireFee;
 
+    const typeOptions = STAFF_TYPE_ORDER.map((id) => {
+      const t = STAFF_TYPES[id];
+      return `<option value="${id}" ${id === selectedStaffType ? 'selected' : ''}>${t.name} · ${t.desc}</option>`;
+    }).join('');
+    const lvOptions = Array.from({ length: MAX_STAFF_LEVEL }, (_, i) => i + 1).map((lv) => {
+      const d = getStaffLevelDef(selectedStaffType, lv);
+      const ok = (f.spaceTier || 1) >= d.unlockTier;
+      return `<option value="${lv}" ${lv === selectedStaffLevel ? 'selected' : ''}>Lv ${lv} · +${d.bonusPct}% · ${U.formatMoney(d.salary)}/day ${d.hireFee > 0 ? `(Fee ${U.formatMoney(d.hireFee)})` : '(Free)'}${ok ? '' : ` [Need T${d.unlockTier}]`}</option>`;
+    }).join('');
+
+    const visibleEmps = f.employees.slice(0, employeesShowLimit);
     const listHtml = f.employees.length === 0
       ? `<div class="card empty-state">No craftsmen hired yet.</div>`
-      : f.employees.map((e) => {
-          const busy = Boolean(e.training);
-          const leftSec = busy ? Math.max(1, Math.ceil((e.training.endsAt - now) / 1000)) : 0;
-          const skillBtns = SKILL_ORDER.map((skId) => {
-            const sk = SKILLS[skId];
-            const lv = (e.skills && e.skills[skId]) || 1;
-            const cost = sk.trainCost;
-            const sec = getSkillTrainSec(lv);
-            const dis = busy || lv >= MAX_SKILL_LEVEL || state.cash < cost;
-            return `
-              <button type="button" class="btn btn-sm btn-secondary" data-shoe-train="${e.id}:${skId}" ${dis ? 'disabled' : ''} style="flex:1 1 46%;font-size:11px;padding:6px 8px;">
-                ${sk.name} Lv${lv} ${lv < MAX_SKILL_LEVEL ? `· ${U.formatMoney(cost)} · ${formatTrainTime(sec)}` : '· MAX'}
-              </button>
-            `;
-          }).join('');
+      : visibleEmps.map((e) => {
+          const meta = inferEmployeeMeta(e);
+          const def = getStaffLevelDef(meta.type, meta.level);
           return `
             <div class="card stack-md" style="padding:12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <strong>${U.escapeHtml(e.name)}</strong>
+                <div>
+                  <strong>${U.escapeHtml(e.name)}</strong>
+                  <div class="text-muted tabular" style="font-size:12px;">${def.typeName} Lv ${def.level} · +${def.bonusPct}% · ${U.formatMoney(def.salary)}/day</div>
+                </div>
                 <div style="display:flex;align-items:center;gap:6px;">
-                  ${busy
-                    ? `<span class="tag tag-amber tabular">${SKILLS[e.training.skill].name} ${formatTrainTime(leftSec)}</span>`
-                    : e.assignedMachineId
-                      ? `<span class="tag tag-green">Working</span>`
-                      : `<span class="tag tag-amber">Free</span>`}
+                  ${e.assignedMachineId ? `<span class="tag tag-green">Working</span>` : `<span class="tag tag-amber">Free</span>`}
                   <button type="button" class="btn btn-sm btn-danger" data-shoe-fire="${e.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Unhire</button>
                 </div>
               </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">${skillBtns}</div>
             </div>
           `;
         }).join('');
 
-    const freeStaffCount = f.employees.filter((e) => !e.training && !e.assignedMachineId).length;
+    const freeStaffCount = f.employees.filter((e) => !e.assignedMachineId).length;
     return `
       <div class="stack-md">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span class="tag tag-muted tabular">Staff: ${f.employees.length} / ${maxE} · Salary ${U.formatMoney(EMPLOYEE_DAILY_SALARY)}/day</span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${freeStaffCount > 0 ? `<button type="button" class="btn btn-danger btn-sm" id="shoe-unhire-free-btn">Unhire All Free (${freeStaffCount})</button>` : ''}
-            <button type="button" class="btn btn-primary btn-sm" id="shoe-hire-btn" ${canHire ? '' : 'disabled'}>
-              Hire Staff
+        <div class="card stack-md" style="padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:14px;">Hire Specialist Staff (Lv 1–10)</strong>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="tag tag-muted tabular">${f.employees.length}/${maxE} · Total ${U.formatMoney(totalSalary)}/day</span>
+              ${freeStaffCount > 0 ? `<button type="button" class="btn btn-danger btn-sm" id="shoe-unhire-free-btn">Unhire All Free (${freeStaffCount})</button>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <select class="select" id="shoe-hire-type" style="flex:1;min-width:150px;">${typeOptions}</select>
+            <select class="select" id="shoe-hire-level" style="flex:1;min-width:190px;">${lvOptions}</select>
+            <button type="button" class="btn btn-primary" id="shoe-hire-btn" ${canHire ? '' : 'disabled'}>
+              Hire ${selDef.typeName} Lv ${selDef.level}${selDef.hireFee > 0 ? ` · ${U.formatMoney(selDef.hireFee)}` : ' (Free)'}
             </button>
           </div>
         </div>
         <div class="grid-2">${listHtml}</div>
+        ${f.employees.length > visibleEmps.length ? `<button type="button" class="btn btn-secondary btn-block" id="shoe-emps-more">Show More (${f.employees.length - visibleEmps.length} remaining)</button>` : ''}
       </div>
     `;
   }
@@ -1383,10 +1455,11 @@
     const emptySlots = f.machineSlots.filter((s) => !s.assignedEmployeeId);
     const repairTotal = brokenSlots.reduce((sum, s) => sum + Math.max(1, Math.round(s.repairCost || 0)), 0);
     const renewTotal = renewSlots.reduce((sum, s) => sum + Math.round(((MACHINES[s.type] && MACHINES[s.type].baseCost) || 2000) * 0.5), 0);
-    const dailyPayroll = f.employees.length * EMPLOYEE_DAILY_SALARY;
+    const dailyPayroll = r.dailySalary;
     const lowCashWarn = dailyPayroll > 0 && state.cash < dailyPayroll;
 
     const filtered = f.machineSlots.filter((slot) => {
+      if (floorTypeFilter !== 'all' && slot.type !== floorTypeFilter) return false;
       if (floorFilter === 'active') return Boolean(slot.assignedEmployeeId && !slot.broken && !slot.needsRenew);
       if (floorFilter === 'empty') return !slot.assignedEmployeeId;
       if (floorFilter === 'broken') return Boolean(slot.broken);
@@ -1402,6 +1475,14 @@
       { id: 'broken', label: `Broken (${brokenSlots.length})` },
       { id: 'renew', label: `Renew (${renewSlots.length})` }
     ].map((p) => `<button type="button" class="filter-pill ${floorFilter === p.id ? 'active' : ''}" data-shoe-floor-filter="${p.id}">${p.label}</button>`).join('');
+
+    const typePills = [
+      { id: 'all', label: 'All Types' },
+      { id: 'cutting', label: 'Cutting' },
+      { id: 'stitching', label: 'Stitching' },
+      { id: 'soling', label: 'Soling' },
+      { id: 'finishing', label: 'Finishing' }
+    ].map((p) => `<button type="button" class="filter-pill ${floorTypeFilter === p.id ? 'active' : ''}" data-shoe-floor-type="${p.id}">${p.label}</button>`).join('');
 
     const empById = new Map();
     f.employees.forEach((e) => empById.set(e.id, e));
@@ -1494,12 +1575,16 @@
         <div class="card stack-md" style="padding:12px;">
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn btn-sm btn-primary" id="shoe-bulk-assign" ${idleStaff.length > 0 && emptySlots.length > 0 ? '' : 'disabled'}>Auto-Assign Free</button>
+            <select class="select" id="shoe-fill-level" style="padding:5px 8px;font-size:12px;max-width:130px;">
+              ${Array.from({ length: MAX_STAFF_LEVEL }, (_, i) => i + 1).map((lv) => `<option value="${lv}" ${lv === selectedStaffLevel ? 'selected' : ''}>Lv ${lv} (${U.formatMoney(HIRE_FEES[lv - 1])})</option>`).join('')}
+            </select>
             <button type="button" class="btn btn-sm btn-primary" id="shoe-bulk-hirefill" ${emptySlots.length > 0 ? '' : 'disabled'}>Hire &amp; Fill Empty</button>
             <button type="button" class="btn btn-sm btn-secondary" id="shoe-bulk-remove" ${r.workingSlots > 0 ? '' : 'disabled'}>Remove All</button>
             ${brokenSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="shoe-bulk-repair">Repair All (${U.formatMoney(repairTotal)})</button>` : ''}
             ${renewSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="shoe-bulk-renew">Renew All (${U.formatMoney(renewTotal)})</button>` : ''}
           </div>
           <div class="filter-bar">${filterPills}</div>
+          <div class="filter-bar">${typePills}</div>
         </div>
         ${tableHtml}
         ${filtered.length > visibleSlots.length ? `<button type="button" class="btn btn-secondary btn-block" id="shoe-floor-more">Show More (${filtered.length - visibleSlots.length} remaining)</button>` : ''}
@@ -1597,10 +1682,22 @@
         app.renderActiveView();
       });
     });
+    container.querySelectorAll('[data-shoe-floor-type]').forEach((b) => {
+      b.addEventListener('click', () => {
+        floorTypeFilter = b.getAttribute('data-shoe-floor-type');
+        floorShowLimit = 25;
+        app.renderActiveView();
+      });
+    });
+    const fillLvSel = container.querySelector('#shoe-fill-level');
+    if (fillLvSel) fillLvSel.addEventListener('change', (e) => {
+      selectedStaffLevel = Number(e.target.value) || 1;
+      app.renderActiveView();
+    });
     const bAssign = container.querySelector('#shoe-bulk-assign');
     if (bAssign) bAssign.addEventListener('click', () => bulkAutoAssignShoe(app));
     const bHireFill = container.querySelector('#shoe-bulk-hirefill');
-    if (bHireFill) bHireFill.addEventListener('click', () => bulkHireAndFillShoe(app));
+    if (bHireFill) bHireFill.addEventListener('click', () => bulkHireAndFillShoe(app, selectedStaffLevel));
     const bRemove = container.querySelector('#shoe-bulk-remove');
     if (bRemove) bRemove.addEventListener('click', () => bulkRemoveAllShoe(app));
     const bRepair = container.querySelector('#shoe-bulk-repair');
@@ -1660,19 +1757,25 @@
         });
       });
     });
+    const hireTypeSel = container.querySelector('#shoe-hire-type');
+    if (hireTypeSel) hireTypeSel.addEventListener('change', (e) => {
+      selectedStaffType = e.target.value;
+      app.renderActiveView();
+    });
+    const hireLvSel = container.querySelector('#shoe-hire-level');
+    if (hireLvSel) hireLvSel.addEventListener('change', (e) => {
+      selectedStaffLevel = Number(e.target.value) || 1;
+      app.renderActiveView();
+    });
+    const empsMore = container.querySelector('#shoe-emps-more');
+    if (empsMore) empsMore.addEventListener('click', () => { employeesShowLimit += 40; app.renderActiveView(); });
     const unhireFreeShoe = container.querySelector('#shoe-unhire-free-btn');
     if (unhireFreeShoe) unhireFreeShoe.addEventListener('click', () => bulkUnhireFreeShoe(app));
     const hireBtn = container.querySelector('#shoe-hire-btn');
-    if (hireBtn) hireBtn.addEventListener('click', () => hireEmployee(app));
+    if (hireBtn) hireBtn.addEventListener('click', () => hireEmployee(app, selectedStaffType, selectedStaffLevel));
     container.querySelectorAll('[data-shoe-fire]').forEach((b) => {
       b.addEventListener('click', () => {
         fireEmployee(app, b.getAttribute('data-shoe-fire'));
-      });
-    });
-    container.querySelectorAll('[data-shoe-train]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const [empId, skId] = b.getAttribute('data-shoe-train').split(':');
-        trainEmployee(app, empId, skId);
       });
     });
     container.querySelectorAll('[data-shoe-mat-buy]').forEach((b) => {
