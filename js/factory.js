@@ -22,8 +22,8 @@
   ];
 
   const SPACE_BUY_PRICES = [
-    100, 200, 300, 450, 680, 1000, 1500, 2300, 3400, 5100, 7700,
-    12000, 17000, 26000, 39000, 58000, 88000, 130000, 200000, 300000, 440000, 670000
+    100, 200, 300, 450, 680, 1000, 1500, 2300, 4000, 7000, 12000,
+    21000, 37000, 65000, 110000, 200000, 350000, 610000, 1100000, 1900000, 3300000, 5800000
   ];
 
   const BILLING_PERIOD_DAYS = 30; // Monthly billing (1 game month = 30 game days = 5 real hours)
@@ -42,11 +42,11 @@
     wiring: { id: 'wiring', name: 'Basic Wiring', cost: 40, icon: 'cpu' }
   };
 
-  // Modular machinery (Price matched to production output: $20 per cloth/min across all tiers)
+  // Modular machinery (FIXED base price — never inflates when buying more; doubled speeds 8/28/88)
   const MACHINES = {
-    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.15, speedPerMin: 4, size: 1, unlockTier: 1, elecPerMonth: 150, trainMult: 1, icon: 'edit' },
-    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 280, growth: 1.15, speedPerMin: 14, size: 2, unlockTier: 3, elecPerMonth: 450, trainMult: 3.5, icon: 'settings' },
-    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 880, growth: 1.15, speedPerMin: 44, size: 4, unlockTier: 7, elecPerMonth: 1200, trainMult: 11, icon: 'layers' }
+    stitcher: { id: 'stitcher', name: 'Manual Stitcher', baseCost: 80, growth: 1.0, speedPerMin: 8, size: 1, unlockTier: 1, elecPerMonth: 150, trainMult: 1, icon: 'edit' },
+    auto_sew: { id: 'auto_sew', name: 'Auto Sewing Machine', baseCost: 280, growth: 1.0, speedPerMin: 28, size: 2, unlockTier: 3, elecPerMonth: 450, trainMult: 3.5, icon: 'settings' },
+    loom: { id: 'loom', name: 'Industrial Loom', baseCost: 880, growth: 1.0, speedPerMin: 88, size: 4, unlockTier: 7, elecPerMonth: 1200, trainMult: 11, icon: 'layers' }
   };
   const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity rate basis (charged 1/30 daily while working)
@@ -303,9 +303,39 @@
     return MACHINE_ORDER.reduce((sum, id) => sum + (f.machines[id] || 0), 0);
   }
 
-  function getMachineCost(id, owned) {
+  // Pre-Trained Tailors (Level 1–25: Speed 100%–220%, Quality 1.00x–1.96x)
+  const TAILOR_SALARY_TABLE = [
+    200, 310, 430, 580, 740, 910, 1100, 1300, 1600, 1800, 2100, 2500, 2800,
+    3200, 3600, 4000, 4500, 4900, 5500, 6000, 6600, 7200, 7900, 8600, 9300
+  ];
+  const TAILOR_HIRE_FEE_TABLE = [
+    0, 160, 220, 290, 370, 460, 550, 650, 800, 900, 1000, 1200, 1400,
+    1600, 1800, 2000, 2200, 2400, 2800, 3000, 3300, 3600, 4000, 4300, 4600
+  ];
+  const TAILOR_LEVELS = TAILOR_SALARY_TABLE.map((salary, idx) => {
+    const level = idx + 1;
+    const speedPct = 100 + idx * 5;
+    const qualityMult = Number((1 + idx * 0.04).toFixed(2));
+    const hireFee = TAILOR_HIRE_FEE_TABLE[idx];
+    const unlockTier = level <= 4 ? 1 : level - 3;
+    return { level, speedPct, speedMult: speedPct / 100, qualityMult, salary, hireFee, unlockTier };
+  });
+  let selectedHireLevel = 1;
+
+  function getTailorLevelDef(level) {
+    const lv = Math.max(1, Math.min(25, Math.floor(Number(level) || 1)));
+    return TAILOR_LEVELS[lv - 1];
+  }
+
+  function getTailorSalary(t) {
+    const def = getTailorLevelDef(t.level || t.speedLv || 1);
+    return def.salary;
+  }
+
+  function getMachineCost(id) {
+    // Fixed price per machine — does NOT increase when buying more
     const def = MACHINES[id];
-    return Math.round(def.baseCost * Math.pow(def.growth, Math.max(0, owned || 0)));
+    return def ? def.baseCost : 0;
   }
 
   function getTailorHireCost() {
@@ -350,9 +380,9 @@
       const mDef = MACHINES[slot.type];
       if (!mDef) return;
       workingSlots += 1;
-      const skillBonus = (tailor.speedLv - 1) * 0.08;
-      unitsPerMinRaw += mDef.speedPerMin * (1 + skillBonus);
-      qualitySum += 0.05 * (tailor.qualityLv - 1);
+      const tLv = getTailorLevelDef(tailor.level || tailor.speedLv || 1);
+      unitsPerMinRaw += mDef.speedPerMin * tLv.speedMult;
+      qualitySum += tLv.qualityMult - 1;
     });
 
     const checks = {
@@ -468,10 +498,11 @@
       }
     }
 
-    // 2b. Hourly Tailor Salary Accrual: Month / (30 * 24) per game hour (1 game hour = 10 min / 24 = 25 real sec)
+    // 2b. Hourly Tailor Salary Accrual: Sum of each tailor's actual monthly salary / (30 * 24) per game hour (25 real sec)
     const r = getRates(f);
     if (f.tailors.length > 0 && dtSec > 0) {
-      const salaryPerRealSec = (f.tailors.length * TAILOR_WAGE_PER_MONTH) / (30 * 24 * 25);
+      const totalMonthlySalary = f.tailors.reduce((sum, t) => sum + getTailorSalary(t), 0);
+      const salaryPerRealSec = totalMonthlySalary / (30 * 24 * 25);
       f.accruedWages = (Number(f.accruedWages) || 0) + salaryPerRealSec * dtSec;
       const wholePay = Math.floor(f.accruedWages);
       if (wholePay >= 1) {
@@ -612,23 +643,25 @@
     app.onStateChanged();
   }
 
-  function hireTailor(app) {
+  function hireTailor(app, level) {
     const f = ensureFactory(app.state);
     const cap = getTotalSpaceCapacity(f);
     if (cap.totalCount <= 0) return;
     if (f.tailors.length >= cap.maxTailors) return;
+    const def = getTailorLevelDef(level || selectedHireLevel || 1);
+    if (def.hireFee > 0 && !spend(app.state, f, def.hireFee, `Hired Lv ${def.level} Tailor`, `Salary $${def.salary}/mo`)) return;
     const name = TAILOR_NAMES[f.tailors.length % TAILOR_NAMES.length] + (f.tailors.length >= TAILOR_NAMES.length ? ` ${f.tailors.length + 1}` : '');
-    S.addLedgerEntry(app.state, 'upgrade', `Hired ${name}`, `Salary $${TAILOR_WAGE_PER_MONTH}/mo`, 0);
+    if (def.hireFee === 0) S.addLedgerEntry(app.state, 'upgrade', `Hired ${name} (Lv ${def.level})`, `Salary $${def.salary}/mo`, 0);
     f.tailors.push({
       id: 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       name,
-      speedLv: 1,
-      qualityLv: 1,
+      level: def.level,
+      speedLv: def.level,
+      qualityLv: def.level,
       assignedMachineId: null,
       training: null
     });
     U.playSound('upgrade');
-    U.showToast('Hired', name, 'success');
     app.onStateChanged();
   }
 
@@ -943,44 +976,34 @@
     `;
   }
 
-  function renderTailors(state, f, r) {
+  function renderTailors(state, f) {
     const cap = getTotalSpaceCapacity(f);
     const maxT = cap.maxTailors;
-    const hireCost = getTailorHireCost(f.tailors.length);
-    const canHire = cap.totalCount > 0 && f.tailors.length < maxT && state.cash >= hireCost;
-    const now = Date.now();
+    const totalSalary = f.tailors.reduce((sum, t) => sum + getTailorSalary(t), 0);
+    const selDef = getTailorLevelDef(selectedHireLevel);
+    const unlocked = (f.spaceTier || 1) >= selDef.unlockTier;
+    const canHire = cap.totalCount > 0 && f.tailors.length < maxT && unlocked && state.cash >= selDef.hireFee;
+
+    const lvOptions = TAILOR_LEVELS.map((d) => {
+      const ok = (f.spaceTier || 1) >= d.unlockTier;
+      return `<option value="${d.level}" ${d.level === selDef.level ? 'selected' : ''}>Lv ${d.level} · ${d.speedPct}% Spd · ${d.qualityMult.toFixed(2)}× Qual · ${U.formatMoney(d.salary)}/mo ${d.hireFee > 0 ? `(Fee ${U.formatMoney(d.hireFee)})` : '(Free)'}${ok ? '' : ` [Need T${d.unlockTier}]`}</option>`;
+    }).join('');
 
     const listHtml = f.tailors.length === 0
       ? `<div class="card empty-state">No tailors hired yet.</div>`
       : f.tailors.map((t) => {
-          const spCost = getSkillTrainCost(t.speedLv);
-          const qCost = getSkillTrainCost(t.qualityLv);
-          const spSec = getSkillTrainSec(t.speedLv);
-          const qSec = getSkillTrainSec(t.qualityLv);
-          const busy = Boolean(t.training);
-          const leftSec = busy ? Math.max(1, Math.ceil((t.training.endsAt - now) / 1000)) : 0;
+          const def = getTailorLevelDef(t.level || t.speedLv || 1);
           return `
             <div class="card stack-md" style="padding:14px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <strong>${U.escapeHtml(t.name)}</strong>
+                <div>
+                  <strong>${U.escapeHtml(t.name)}</strong>
+                  <div class="text-muted tabular" style="font-size:12px;">Lv ${def.level} · Speed ${def.speedPct}% · Quality ${def.qualityMult.toFixed(2)}× · ${U.formatMoney(def.salary)}/mo</div>
+                </div>
                 <div style="display:flex;align-items:center;gap:6px;">
-                  ${busy
-                    ? `<span class="tag tag-amber tabular">Training ${formatTrainTime(leftSec)}</span>`
-                    : t.assignedMachineId
-                      ? `<span class="tag tag-green">Working</span>`
-                      : `<span class="tag tag-amber">Free</span>`}
+                  ${t.assignedMachineId ? `<span class="tag tag-green">Working</span>` : `<span class="tag tag-amber">Free</span>`}
                   <button type="button" class="btn btn-sm btn-danger" data-fire-tailor="${t.id}" style="min-height:28px;padding:4px 10px;font-size:11px;">Unhire</button>
                 </div>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:speed" ${busy || t.speedLv >= MAX_SKILL_LEVEL || state.cash < spCost ? 'disabled' : ''} style="flex:1;flex-direction:column;gap:2px;">
-                  <span>Speed Lv ${t.speedLv}</span>
-                  <span style="font-size:11px;opacity:0.8;">${t.speedLv < MAX_SKILL_LEVEL ? `${U.formatMoney(spCost)} · ${formatTrainTime(spSec)}` : 'MAX'}</span>
-                </button>
-                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:quality" ${busy || t.qualityLv >= MAX_SKILL_LEVEL || state.cash < qCost ? 'disabled' : ''} style="flex:1;flex-direction:column;gap:2px;">
-                  <span>Quality Lv ${t.qualityLv}</span>
-                  <span style="font-size:11px;opacity:0.8;">${t.qualityLv < MAX_SKILL_LEVEL ? `${U.formatMoney(qCost)} · ${formatTrainTime(qSec)}` : 'MAX'}</span>
-                </button>
               </div>
             </div>
           `;
@@ -988,11 +1011,17 @@
 
     return `
       <div class="stack-md">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span class="tag tag-muted tabular">Tailors: ${f.tailors.length} / ${maxT} · Salary ${U.formatMoney(TAILOR_WAGE_PER_MONTH)}/mo</span>
-          <button type="button" class="btn btn-primary" id="fac-hire-btn" ${canHire ? '' : 'disabled'}>
-            Hire Tailor
-          </button>
+        <div class="card stack-md" style="padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:14px;">Hire Trained Tailor</strong>
+            <span class="tag tag-muted tabular">${f.tailors.length}/${maxT} · Total ${U.formatMoney(totalSalary)}/mo</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <select class="select" id="fac-hire-level" style="flex:1;min-width:190px;">${lvOptions}</select>
+            <button type="button" class="btn btn-primary" id="fac-hire-btn" ${canHire ? '' : 'disabled'}>
+              Hire Lv ${selDef.level}${selDef.hireFee > 0 ? ` · ${U.formatMoney(selDef.hireFee)}` : ' (Free)'}
+            </button>
+          </div>
         </div>
         <div class="grid-2">${listHtml}</div>
       </div>
@@ -1202,8 +1231,13 @@
       });
     });
     container.querySelectorAll('[data-buy-machine]').forEach((b) => b.addEventListener('click', () => buyMachine(app, b.getAttribute('data-buy-machine'))));
+    const hireLvSel = document.getElementById('fac-hire-level');
+    if (hireLvSel) hireLvSel.addEventListener('change', (e) => {
+      selectedHireLevel = Number(e.target.value) || 1;
+      render(app);
+    });
     const hireBtn = document.getElementById('fac-hire-btn');
-    if (hireBtn) hireBtn.addEventListener('click', () => hireTailor(app));
+    if (hireBtn) hireBtn.addEventListener('click', () => hireTailor(app, selectedHireLevel));
     container.querySelectorAll('[data-fire-tailor]').forEach((b) => {
       b.addEventListener('click', () => {
         const tid = b.getAttribute('data-fire-tailor');

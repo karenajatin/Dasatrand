@@ -323,9 +323,10 @@
     return MACHINE_ORDER.every((id) => (f.machines[id] || 0) >= 1);
   }
 
-  function getMachineCost(id, owned) {
+  function getMachineCost(id) {
+    // Fixed price per machine — does NOT increase when buying more
     const def = MACHINES[id];
-    return Math.round(def.baseCost * Math.pow(def.growth, Math.max(0, owned || 0)));
+    return def ? def.baseCost : 0;
   }
 
   function getEmployeeHireCost() {
