@@ -1014,11 +1014,14 @@
             <span class="tag ${stock > 0 ? 'tag-green' : 'tag-red'} tabular">${stock}</span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${[10, 50, 100].map((q) => `
+            ${[10, 100, 1000].map((q) => `
               <button type="button" class="btn btn-sm btn-primary" data-buy-mat="${id}:${q}" ${state.cash >= m.buyCost * q ? '' : 'disabled'}>
                 +${q} (${U.formatMoney(m.buyCost * q)})
               </button>
             `).join('')}
+            <button type="button" class="btn btn-sm btn-secondary" data-buy-mat-custom="${id}">
+              Custom
+            </button>
             <button type="button" class="btn btn-sm ${isActive ? 'btn-secondary' : 'btn-ghost'}" data-use-mat="${id}" style="margin-left:auto;">
               ${isActive ? 'Active' : 'Use'}
             </button>
@@ -1218,6 +1221,17 @@
       b.addEventListener('click', () => {
         const [mid, q] = b.getAttribute('data-buy-mat').split(':');
         buyMaterial(app, mid, Number(q));
+      });
+    });
+    container.querySelectorAll('[data-buy-mat-custom]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const mid = b.getAttribute('data-buy-mat-custom');
+        const m = MATERIALS[mid];
+        if (!m) return;
+        const maxAfford = Math.floor(app.state.cash / m.buyCost);
+        const input = window.prompt(`Buy ${m.name} (${U.formatMoney(m.buyCost)} each, max ${maxAfford}):`, String(Math.min(100, maxAfford)));
+        const qty = Math.floor(Number(input));
+        if (Number.isFinite(qty) && qty > 0) buyMaterial(app, mid, qty);
       });
     });
     container.querySelectorAll('[data-use-mat]').forEach((b) => {

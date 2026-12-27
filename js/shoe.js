@@ -998,9 +998,10 @@
             <span class="tag ${active ? 'tag-green' : 'tag-muted'} tabular">${stock}</span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:1" ${state.cash < m.buyCost ? 'disabled' : ''}>+1</button>
             <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:10" ${state.cash < m.buyCost * 10 ? 'disabled' : ''}>+10</button>
-            <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:50" ${state.cash < m.buyCost * 50 ? 'disabled' : ''}>+50</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:100" ${state.cash < m.buyCost * 100 ? 'disabled' : ''}>+100</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:1000" ${state.cash < m.buyCost * 1000 ? 'disabled' : ''}>+1000</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-custom="${id}">Custom</button>
             ${!active ? `<button type="button" class="btn btn-sm btn-primary" data-shoe-mat-use="${id}">Use</button>` : `<span class="tag tag-green">Active</span>`}
           </div>
         </div>
@@ -1266,6 +1267,17 @@
       b.addEventListener('click', () => {
         const [id, qty] = b.getAttribute('data-shoe-mat-buy').split(':');
         buyMaterial(app, id, Number(qty));
+      });
+    });
+    container.querySelectorAll('[data-shoe-mat-custom]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-shoe-mat-custom');
+        const m = MATERIALS[id];
+        if (!m) return;
+        const maxAfford = Math.floor(app.state.cash / m.buyCost);
+        const input = window.prompt(`Buy ${m.name} (${U.formatMoney(m.buyCost)} each, max ${maxAfford}):`, String(Math.min(100, maxAfford)));
+        const qty = Math.floor(Number(input));
+        if (Number.isFinite(qty) && qty > 0) buyMaterial(app, id, qty);
       });
     });
     container.querySelectorAll('[data-shoe-mat-use]').forEach((b) => {
