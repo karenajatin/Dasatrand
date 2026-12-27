@@ -220,6 +220,120 @@
     if (state.history.length > MAX_HISTORY_POINTS) state.history.shift();
   }
 
+  const CLOTH_TYPES = ['stitcher', 'auto_sew', 'loom'];
+  const SHOE_TYPES = ['cutting', 'stitching', 'soling', 'finishing'];
+
+  function packSpaceLots(lots) {
+    if (!Array.isArray(lots)) return [];
+    return lots.map((l) => (Array.isArray(l) ? l : [l.tier || 1, l.buyCost || 0, l.boughtDay || 1]));
+  }
+
+  function unpackSpaceLots(lots) {
+    if (!Array.isArray(lots)) return [];
+    return lots.map((l) => (Array.isArray(l) ? { tier: l[0] || 1, buyCost: l[1] || 0, boughtDay: l[2] || 1 } : l));
+  }
+
+  function packFactory(f, types, isShoe) {
+    if (!f || typeof f !== 'object') return f;
+    const workersKey = isShoe ? 'employees' : 'tailors';
+    const slotAssignKey = isShoe ? 'assignedEmployeeId' : 'assignedTailorId';
+    const slots = Array.isArray(f.machineSlots) ? f.machineSlots : [];
+    const workers = Array.isArray(f[workersKey]) ? f[workersKey] : [];
+
+    const slotIdxMap = new Map();
+    slots.forEach((s, i) => slotIdxMap.set(s.id, i));
+    const workerIdxMap = new Map();
+    workers.forEach((w, i) => workerIdxMap.set(w.id, i));
+
+    const pSlots = slots.map((s) => {
+      const tIdx = Math.max(0, types.indexOf(s.type));
+      const wIdx = s[slotAssignKey] && workerIdxMap.has(s[slotAssignKey]) ? workerIdxMap.get(s[slotAssignKey]) : -1;
+      const flags = (s.needsRenew ? 1 : 0) | (s.broken ? 2 : 0);
+      return [tIdx, wIdx, s.workingDays || 0, flags, s.repairCost || 0, s.lastWearDay || 1];
+    });
+
+    const pWorkers = workers.map((w) => {
+      const sIdx = w.assignedMachineId && slotIdxMap.has(w.assignedMachineId) ? slotIdxMap.get(w.assignedMachineId) : -1;
+      if (isShoe) {
+        const sk = w.skills || {};
+        const arr = [w.name || 'Staff', [sk.cutting || 1, sk.stitching || 1, sk.soling || 1, sk.design || 1], sIdx];
+        if (w.training) arr.push(w.training);
+        return arr;
+      }
+      const lv = w.level || w.speedLv || 1;
+      const arr = [w.name || 'Tailor', lv, sIdx];
+      if (w.training) arr.push(w.training);
+      return arr;
+    });
+
+    const copy = Object.assign({}, f);
+    copy._p = 1;
+    copy.spaceLots = packSpaceLots(f.spaceLots);
+    copy.machineSlots = pSlots;
+    copy[workersKey] = pWorkers;
+    return copy;
+  }
+
+  function unpackFactory(f, types, isShoe) {
+    if (!f || typeof f !== 'object' || f._p !== 1) return f;
+    const workersKey = isShoe ? 'employees' : 'tailors';
+    const slotAssignKey = isShoe ? 'assignedEmployeeId' : 'assignedTailorId';
+    const sPrefix = isShoe ? 'ss_' : 'ms_';
+    const wPrefix = isShoe ? 'em_' : 'tl_';
+    const pSlots = Array.isArray(f.machineSlots) ? f.machineSlots : [];
+    const pWorkers = Array.isArray(f[workersKey]) ? f[workersKey] : [];
+
+    const slots = pSlots.map((a, i) => {
+      if (!Array.isArray(a)) return a;
+      const wIdx = a[1];
+      const obj = {
+        id: sPrefix + i,
+        num: i + 1,
+        type: types[a[0]] || types[0],
+        workingDays: a[2] || 0,
+        needsRenew: Boolean((a[3] || 0) & 1),
+        broken: Boolean((a[3] || 0) & 2),
+        repairCost: a[4] || 0,
+        lastWearDay: a[5] || 1
+      };
+      obj[slotAssignKey] = wIdx >= 0 && wIdx < pWorkers.length ? wPrefix + wIdx : null;
+      return obj;
+    });
+
+    const workers = pWorkers.map((a, i) => {
+      if (!Array.isArray(a)) return a;
+      const sIdx = a[2];
+      const assignedMachineId = sIdx >= 0 && sIdx < pSlots.length ? sPrefix + sIdx : null;
+      if (isShoe) {
+        const sk = Array.isArray(a[1]) ? a[1] : [1, 1, 1, 1];
+        return {
+          id: wPrefix + i,
+          name: a[0] || 'Staff',
+          skills: { cutting: sk[0] || 1, stitching: sk[1] || 1, soling: sk[2] || 1, design: sk[3] || 1 },
+          assignedMachineId,
+          training: a[3] || null
+        };
+      }
+      const lv = a[1] || 1;
+      return {
+        id: wPrefix + i,
+        name: a[0] || 'Tailor',
+        level: lv,
+        speedLv: lv,
+        qualityLv: lv,
+        assignedMachineId,
+        training: a[3] || null
+      };
+    });
+
+    const copy = Object.assign({}, f);
+    delete copy._p;
+    copy.spaceLots = unpackSpaceLots(f.spaceLots);
+    copy.machineSlots = slots;
+    copy[workersKey] = workers;
+    return copy;
+  }
+
   function loadState() {
     try {
       let raw = global.localStorage.getItem(C.STORAGE_KEY);
@@ -234,7 +348,10 @@
         }
       }
       if (!raw) return createDefaultState();
-      return sanitizeState(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.factory) parsed.factory = unpackFactory(parsed.factory, CLOTH_TYPES, false);
+      if (parsed && parsed.shoeFactory) parsed.shoeFactory = unpackFactory(parsed.shoeFactory, SHOE_TYPES, true);
+      return sanitizeState(parsed);
     } catch (err) {
       console.warn('Could not load saved state, starting fresh.', err);
       return createDefaultState();
@@ -244,7 +361,10 @@
   function saveState(state) {
     try {
       state.lastSavedAt = Date.now();
-      global.localStorage.setItem(C.STORAGE_KEY, JSON.stringify(state));
+      const out = Object.assign({}, state);
+      if (state.factory) out.factory = packFactory(state.factory, CLOTH_TYPES, false);
+      if (state.shoeFactory) out.shoeFactory = packFactory(state.shoeFactory, SHOE_TYPES, true);
+      global.localStorage.setItem(C.STORAGE_KEY, JSON.stringify(out));
       return true;
     } catch (err) {
       console.warn('Failed to save game state:', err);
