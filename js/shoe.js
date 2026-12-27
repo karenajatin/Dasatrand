@@ -34,9 +34,9 @@
   const SPACE_TIERS = SPACE_NAMES.map((name, i) => {
     const tier = i + 1;
     const maxMachines = Math.min(100, 4 + i * 3);
-    const maxEmployees = Math.min(60, 2 + i * 2);
-    // Price scales fairly with actual capacity (T1 = $5,000 for 4 units, gentle bulk discount on bigger spaces)
-    const costPerUnit = Math.max(750, Math.round(1250 * Math.pow(0.97, i)));
+    const maxEmployees = Math.min(60, 4 + i * 2);
+    // Exponential cost growth (~4.5%/tier) so late tiers scale slower than capacity
+    const costPerUnit = Math.round(1250 * Math.pow(1.045, i));
     const buyCost = Math.round(maxMachines * costPerUnit);
     const rentPerPeriod = Math.round(buyCost * 0.25); // per 6 months (180 days)
     return { tier, name, buyCost, rentPerPeriod, maxMachines, maxEmployees };
@@ -59,7 +59,7 @@
 
   // 4 Raw Material Grades
   const MATERIALS = {
-    basic: { id: 'basic', name: 'Basic', buyCost: 100, sellMult: 1, qualityLabel: '1× sell', accent: '#94a3b8' },
+    basic: { id: 'basic', name: 'Basic', buyCost: 100, sellMult: 1.35, qualityLabel: '1.35× sell', accent: '#94a3b8' },
     standard: { id: 'standard', name: 'Standard', buyCost: 250, sellMult: 2.5, qualityLabel: '2.5× sell', accent: '#38bdf8' },
     premium: { id: 'premium', name: 'Premium', buyCost: 600, sellMult: 5, qualityLabel: '5× sell', accent: '#a78bfa' },
     luxury: { id: 'luxury', name: 'Luxury', buyCost: 1500, sellMult: 12, qualityLabel: '12× sell', accent: '#fbbf24' }
@@ -68,15 +68,15 @@
 
   // 4 Specialist Staff Types — 10 Pre-Trained Levels Each (No Training System)
   const STAFF_TYPES = {
-    cutting: { id: 'cutting', name: 'Cutter', desc: 'Reduces waste', skillKey: 'cutting', baseSalary: 200 },
-    stitching: { id: 'stitching', name: 'Stitcher', desc: 'Increases speed', skillKey: 'stitching', baseSalary: 240 },
-    soling: { id: 'soling', name: 'Soler', desc: 'Improves quality', skillKey: 'soling', baseSalary: 220 },
-    finishing: { id: 'finishing', name: 'Finisher', desc: 'Boosts sell price', skillKey: 'design', baseSalary: 280 }
+    cutting: { id: 'cutting', name: 'Cutter', desc: 'Reduces waste', skillKey: 'cutting', baseSalary: 90 },
+    stitching: { id: 'stitching', name: 'Stitcher', desc: 'Increases speed', skillKey: 'stitching', baseSalary: 110 },
+    soling: { id: 'soling', name: 'Soler', desc: 'Improves quality', skillKey: 'soling', baseSalary: 95 },
+    finishing: { id: 'finishing', name: 'Finisher', desc: 'Boosts sell price', skillKey: 'design', baseSalary: 125 }
   };
   const STAFF_TYPE_ORDER = ['cutting', 'stitching', 'soling', 'finishing'];
   const MAX_STAFF_LEVEL = 10;
   const HIRE_FEES = [0, 600, 1400, 2600, 4200, 6500, 9500, 13500, 18500, 25000];
-  const SALARY_MULTS = [1, 1.35, 1.75, 2.2, 2.75, 3.4, 4.15, 5.0, 6.0, 7.2];
+  const SALARY_MULTS = [1, 1.15, 1.30, 1.45, 1.60, 1.75, 1.90, 2.05, 2.20, 2.35];
   const UNLOCK_TIERS = [1, 1, 2, 3, 5, 7, 9, 12, 15, 18];
 
   function getStaffLevelDef(typeId, level) {
@@ -495,13 +495,13 @@
     const solingLv = avgSkillFor('soling', 'soling');
     const designLv = avgSkillFor('design', null);
 
-    // Production time = Base Time / (Effective Staffed Machines * Stitching Skill Multiplier)
+    // Production time = Base Time / (Effective Staffed Machines * Stitching Skill Multiplier) with diminishing returns
     const minStaffed = allStagesStaffed ? Math.min(...MACHINE_ORDER.map((id) => activeByStage[id])) : 0;
     const extraStaffed = Math.max(0, workingSlots - minStaffed * 4);
-    const effectiveMachines = Math.max(1, minStaffed + extraStaffed * 0.25);
+    const effectiveMachines = Math.max(1, Math.pow(minStaffed, 0.75) + extraStaffed * 0.15);
     const skillSpeedMult = 1 + (stitchLv - 1) * 0.15;
     const prodTimeSec = allStagesStaffed
-      ? Math.max(12, Math.round(TOTAL_BASE_SEC / (effectiveMachines * skillSpeedMult)))
+      ? Math.max(20, Math.round(TOTAL_BASE_SEC / (effectiveMachines * skillSpeedMult)))
       : TOTAL_BASE_SEC;
 
     // Cutting reduces waste, Soling improves quality, Design boosts sell price
