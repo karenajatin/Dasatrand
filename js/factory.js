@@ -51,12 +51,12 @@
   const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity rate basis (charged 1/30 daily while working)
 
-  // 4 raw material tiers with unlock requirements
+  // 4 raw material tiers (selling prices doubled for strong, rewarding profit)
   const MATERIALS = {
-    cotton: { id: 'cotton', name: 'Basic Cotton', buyCost: 4, sellValue: 7, unlockTier: 1, unlockCost: 0, qualityLabel: 'Standard', accent: '#94a3b8' },
-    combed: { id: 'combed', name: 'Combed Cotton', buyCost: 9, sellValue: 14, unlockTier: 4, unlockCost: 3000, qualityLabel: 'Fine', accent: '#38bdf8' },
-    silk: { id: 'silk', name: 'Silk Blend', buyCost: 20, sellValue: 28, unlockTier: 9, unlockCost: 60000, qualityLabel: 'Premium', accent: '#a78bfa' },
-    royal: { id: 'royal', name: 'Royal Fabric', buyCost: 45, sellValue: 58, unlockTier: 14, unlockCost: 1000000, qualityLabel: 'Luxury', accent: '#fbbf24' }
+    cotton: { id: 'cotton', name: 'Basic Cotton', buyCost: 4, sellValue: 14, unlockTier: 1, unlockCost: 0, qualityLabel: 'Standard', accent: '#94a3b8' },
+    combed: { id: 'combed', name: 'Combed Cotton', buyCost: 9, sellValue: 28, unlockTier: 4, unlockCost: 3000, qualityLabel: 'Fine', accent: '#38bdf8' },
+    silk: { id: 'silk', name: 'Silk Blend', buyCost: 20, sellValue: 56, unlockTier: 9, unlockCost: 60000, qualityLabel: 'Premium', accent: '#a78bfa' },
+    royal: { id: 'royal', name: 'Royal Fabric', buyCost: 45, sellValue: 116, unlockTier: 14, unlockCost: 1000000, qualityLabel: 'Luxury', accent: '#fbbf24' }
   };
   const MATERIAL_ORDER = ['cotton', 'combed', 'silk', 'royal'];
 
@@ -811,7 +811,7 @@
           ${powerBanner}
 
           <div class="product-stats-row" style="margin-bottom:12px;">
-            <div><div class="pstat-label">Output</div><div class="pstat-val tabular text-green">${r.unitsPerHour.toFixed(1)}/hr</div></div>
+            <div><div class="pstat-label">Output</div><div class="pstat-val tabular text-green">${(r.unitsPerHour / 25).toFixed(2)}</div></div>
             <div><div class="pstat-label">Active Slots</div><div class="pstat-val tabular">${r.workingSlots}/${r.totalMachines}</div></div>
             <div><div class="pstat-label">Power/Mo</div><div class="pstat-val tabular text-amber">${U.formatMoney(r.dailyElectricity)}</div></div>
           </div>
