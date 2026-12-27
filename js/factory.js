@@ -70,6 +70,8 @@
 
   let activeTab = 'overview'; // 'overview' | 'floor' | 'space' | 'machines' | 'tailors' | 'materials'
   let floorFilter = 'all'; // 'all' | 'active' | 'empty' | 'broken' | 'renew'
+  let floorTypeFilter = 'all'; // 'all' | 'stitcher' | 'auto_sew' | 'loom'
+  let floorViewMode = 'cards'; // 'cards' | 'table'
   let floorShowLimit = 25; // Pagination cap for smooth 1000+ machine rendering
 
   const ELEC_BASE_COST = 100; // Base $100/month + per-machine electricity (no per-tailor fee, no factory seal)
@@ -543,6 +545,46 @@
     }
 
     // 4. Production Loop (whole units added every second when >= 1, accumulated smoothly when < 1)
+    // Automation Rules: Auto-Repair, Auto-Renew, Auto-Buy active raw material
+    if (f.autoRepair) {
+      f.machineSlots.forEach((slot) => {
+        if (!slot.broken) return;
+        const cost = Math.max(1, Math.round(slot.repairCost || 0));
+        if (state.cash >= cost) {
+          state.cash = Math.round(state.cash - cost);
+          f.totalExpenses = Math.round((f.totalExpenses || 0) + cost);
+          slot.broken = false;
+          slot.repairCost = 0;
+          changed = true;
+        }
+      });
+    }
+    if (f.autoRenew) {
+      f.machineSlots.forEach((slot) => {
+        if (!slot.needsRenew) return;
+        const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 100;
+        const cost = Math.round(base * 0.2);
+        if (state.cash >= cost) {
+          state.cash = Math.round(state.cash - cost);
+          f.totalExpenses = Math.round((f.totalExpenses || 0) + cost);
+          slot.workingDays = 0;
+          slot.needsRenew = false;
+          changed = true;
+        }
+      });
+    }
+    if (f.autoBuyMat && r && r.mat) {
+      const matStockNow = f.materials[r.mat.id] || 0;
+      const buyQty = 100;
+      const buyCost = r.mat.buyCost * buyQty;
+      if (matStockNow < 10 && state.cash >= buyCost) {
+        state.cash = Math.round(state.cash - buyCost);
+        f.totalExpenses = Math.round((f.totalExpenses || 0) + buyCost);
+        f.materials[r.mat.id] = matStockNow + buyQty;
+        changed = true;
+      }
+    }
+
     if (r.isRunning && r.unitsPerMin > 0) {
       const unitsPerSec = r.unitsPerMin / 60;
       f.progress = (Number(f.progress) || 0) + unitsPerSec * Math.max(0, dtSec);
@@ -1192,6 +1234,35 @@
     }
   }
 
+  function bulkHireAndFill(app) {
+    const f = ensureFactory(app.state);
+    const cap = getTotalSpaceCapacity(f);
+    const emptySlots = f.machineSlots
+      .filter((s) => !s.assignedTailorId && !s.broken && !s.needsRenew)
+      .sort((a, b) => ((MACHINES[b.type] && MACHINES[b.type].speedPerMin) || 0) - ((MACHINES[a.type] && MACHINES[a.type].speedPerMin) || 0));
+    let hired = 0;
+    for (let i = 0; i < emptySlots.length; i++) {
+      if (f.tailors.length >= cap.maxTailors) break;
+      const name = TAILOR_NAMES[f.tailors.length % TAILOR_NAMES.length] + (f.tailors.length >= TAILOR_NAMES.length ? ` ${f.tailors.length + 1}` : '');
+      const t = {
+        id: 't_' + Date.now().toString(36) + '_' + i + '_' + Math.random().toString(36).slice(2, 5),
+        name,
+        level: 1,
+        speedLv: 1,
+        qualityLv: 1,
+        assignedMachineId: emptySlots[i].id,
+        training: null
+      };
+      f.tailors.push(t);
+      emptySlots[i].assignedTailorId = t.id;
+      hired++;
+    }
+    if (hired > 0) {
+      U.playSound('success');
+      app.onStateChanged();
+    }
+  }
+
   function renderFloor(state, f, r) {
     const idleTailors = f.tailors.filter((t) => !t.training && !t.assignedMachineId);
     const brokenSlots = f.machineSlots.filter((s) => s.broken);
@@ -1199,8 +1270,11 @@
     const emptySlots = f.machineSlots.filter((s) => !s.assignedTailorId);
     const repairTotal = brokenSlots.reduce((sum, s) => sum + Math.max(1, Math.round(s.repairCost || 0)), 0);
     const renewTotal = renewSlots.reduce((sum, s) => sum + Math.round(((MACHINES[s.type] && MACHINES[s.type].baseCost) || 100) * 0.2), 0);
+    const dailyPayroll = f.tailors.reduce((sum, t) => sum + getTailorSalary(t), 0);
+    const lowCashWarn = dailyPayroll > 0 && state.cash < dailyPayroll;
 
     const filtered = f.machineSlots.filter((slot) => {
+      if (floorTypeFilter !== 'all' && slot.type !== floorTypeFilter) return false;
       if (floorFilter === 'active') return Boolean(slot.assignedTailorId && !slot.broken && !slot.needsRenew);
       if (floorFilter === 'empty') return !slot.assignedTailorId;
       if (floorFilter === 'broken') return Boolean(slot.broken);
@@ -1216,6 +1290,13 @@
       { id: 'broken', label: `Broken (${brokenSlots.length})` },
       { id: 'renew', label: `Renew (${renewSlots.length})` }
     ].map((p) => `<button type="button" class="filter-pill ${floorFilter === p.id ? 'active' : ''}" data-floor-filter="${p.id}">${p.label}</button>`).join('');
+
+    const typePills = [
+      { id: 'all', label: 'All Types' },
+      { id: 'stitcher', label: 'Manual' },
+      { id: 'auto_sew', label: 'Auto' },
+      { id: 'loom', label: 'Loom' }
+    ].map((p) => `<button type="button" class="filter-pill ${floorTypeFilter === p.id ? 'active' : ''}" data-floor-type="${p.id}">${p.label}</button>`).join('');
 
     const slotCards = visibleSlots.length === 0
       ? `<div class="card empty-state">${f.machineSlots.length === 0 ? 'Buy a machine first to see floor slots.' : 'No machines match this filter.'}</div>`
@@ -1278,18 +1359,67 @@
       ? `<span class="text-muted" style="font-size:12px;">All available tailors are assigned.</span>`
       : idleTailors.map((t) => `<span class="tag tag-amber">${U.escapeHtml(t.name)} (Idle)</span>`).join('');
 
+    const tableHtml = `
+      <div class="card" style="padding:10px;overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--border-subtle);text-align:left;color:var(--text-secondary);">
+              <th style="padding:6px;">Machine</th>
+              <th style="padding:6px;">Tailor</th>
+              <th style="padding:6px;">Wear</th>
+              <th style="padding:6px;">Status</th>
+              <th style="padding:6px;text-align:right;">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${visibleSlots.map((slot) => {
+              const mDef = MACHINES[slot.type];
+              const assigned = slot.assignedTailorId ? f.tailors.find((t) => t.id === slot.assignedTailorId) : null;
+              const st = slot.broken ? 'Broken' : slot.needsRenew ? 'Renew' : assigned ? 'Active' : 'Empty';
+              const stCls = slot.broken || slot.needsRenew || !assigned ? 'tag-red' : 'tag-green';
+              const mBase = (mDef && mDef.baseCost) || 100;
+              const sellVal = Math.round(mBase * Math.max(40, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100);
+              return `<tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
+                <td style="padding:6px;font-weight:700;">${mDef ? mDef.name : slot.type}</td>
+                <td style="padding:6px;">${assigned ? U.escapeHtml(assigned.name) : '—'}</td>
+                <td style="padding:6px;" class="tabular">${slot.workingDays || 0}/100d</td>
+                <td style="padding:6px;"><span class="tag ${stCls}">${st}</span></td>
+                <td style="padding:6px;text-align:right;"><button type="button" class="btn btn-sm btn-danger" data-sell-slot="${slot.id}" style="min-height:26px;padding:2px 8px;font-size:11px;">Sell ${U.formatMoney(sellVal)}</button></td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
     return `
       <div class="stack-md">
+        <div class="card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-color:${lowCashWarn ? 'rgba(245,158,11,0.55)' : 'var(--border-subtle)'};">
+          <div>
+            <strong style="font-size:13px;">Payroll Summary</strong>
+            <div class="text-muted tabular" style="font-size:12px;">${f.tailors.length} tailors · ${U.formatMoney(dailyPayroll)}/day</div>
+          </div>
+          ${lowCashWarn ? `<span class="tag tag-amber">Low cash for payroll!</span>` : `<span class="tag tag-green">Payroll covered</span>`}
+        </div>
+
         <div class="card stack-md" style="padding:12px;">
+          <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-weight:600;">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="fac-auto-repair" ${f.autoRepair ? 'checked' : ''} /> Auto-Repair</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="fac-auto-renew" ${f.autoRenew ? 'checked' : ''} /> Auto-Renew</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="fac-auto-buymat" ${f.autoBuyMat ? 'checked' : ''} /> Auto-Buy +100 Material</label>
+          </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn btn-sm btn-primary" id="fac-bulk-assign" ${idleTailors.length > 0 && emptySlots.length > 0 ? '' : 'disabled'}>Auto-Assign Free</button>
+            <button type="button" class="btn btn-sm btn-primary" id="fac-bulk-hirefill" ${emptySlots.length > 0 ? '' : 'disabled'}>Hire &amp; Fill Empty</button>
             <button type="button" class="btn btn-sm btn-secondary" id="fac-bulk-remove" ${r.workingSlots > 0 ? '' : 'disabled'}>Remove All</button>
             ${brokenSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-bulk-repair">Repair All (${U.formatMoney(repairTotal)})</button>` : ''}
             ${renewSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-bulk-renew">Renew All (${U.formatMoney(renewTotal)})</button>` : ''}
+            <button type="button" class="btn btn-sm btn-secondary" id="fac-view-toggle" style="margin-left:auto;">${floorViewMode === 'cards' ? 'Table View' : 'Card View'}</button>
           </div>
           <div class="filter-bar">${filterPills}</div>
+          <div class="filter-bar">${typePills}</div>
         </div>
-        <div class="grid-2">${slotCards}</div>
+        ${floorViewMode === 'table' && visibleSlots.length > 0 ? tableHtml : `<div class="grid-2">${slotCards}</div>`}
         ${filtered.length > visibleSlots.length ? `<button type="button" class="btn btn-secondary btn-block" id="fac-floor-more">Show More (${filtered.length - visibleSlots.length} remaining)</button>` : ''}
         <div class="card" style="padding:12px;">
           <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">Free Tailors (${idleTailors.length})</div>
@@ -1394,6 +1524,26 @@
         render(app);
       });
     });
+    container.querySelectorAll('[data-floor-type]').forEach((b) => {
+      b.addEventListener('click', () => {
+        floorTypeFilter = b.getAttribute('data-floor-type');
+        floorShowLimit = 25;
+        render(app);
+      });
+    });
+    const viewToggle = document.getElementById('fac-view-toggle');
+    if (viewToggle) viewToggle.addEventListener('click', () => {
+      floorViewMode = floorViewMode === 'cards' ? 'table' : 'cards';
+      render(app);
+    });
+    const bulkHireFill = document.getElementById('fac-bulk-hirefill');
+    if (bulkHireFill) bulkHireFill.addEventListener('click', () => bulkHireAndFill(app));
+    const autoRep = document.getElementById('fac-auto-repair');
+    if (autoRep) autoRep.addEventListener('change', (e) => { f.autoRepair = e.target.checked; S.saveState(app.state); });
+    const autoRen = document.getElementById('fac-auto-renew');
+    if (autoRen) autoRen.addEventListener('change', (e) => { f.autoRenew = e.target.checked; S.saveState(app.state); });
+    const autoBM = document.getElementById('fac-auto-buymat');
+    if (autoBM) autoBM.addEventListener('change', (e) => { f.autoBuyMat = e.target.checked; S.saveState(app.state); });
     const bulkAssign = document.getElementById('fac-bulk-assign');
     if (bulkAssign) bulkAssign.addEventListener('click', () => bulkAutoAssign(app));
     const bulkRemove = document.getElementById('fac-bulk-remove');
