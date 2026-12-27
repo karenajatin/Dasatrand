@@ -779,7 +779,7 @@
             Electricity: $${ELEC_BASE_COST} base + ${r.totalMachines} machines × $${ELEC_PER_MACHINE} + ${f.tailors.length} tailors × $${ELEC_PER_TAILOR} · Salaries: ${U.formatMoney(f.tailors.length * TAILOR_WAGE_PER_MONTH)}/mo
           </div>
 
-          <div class="progress-bar" style="margin-bottom:12px;"><div class="progress-fill" style="width:${r.isRunning ? progPct : 0}%"></div></div>
+          <div class="progress-bar" style="height:10px;margin-bottom:12px;"><div id="fac-progress-fill" class="progress-fill ${r.isRunning ? 'live-flow' : ''}" style="width:${r.isRunning ? '100%' : '0%'}"></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${gateHtml}<span class="tag tag-blue tabular">Rent Day ${(f.lastBilledDay || 1) + BILLING_PERIOD_DAYS}</span></div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border-subtle);">

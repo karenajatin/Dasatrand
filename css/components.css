@@ -1631,3 +1631,98 @@ button.tag {
   background-color: var(--bg-surface-2);
   color: var(--text-primary);
 }
+
+/* ==========================================================================
+   Business Mobile UI/UX Polish & Continuous Live Timeline
+   ========================================================================== */
+@keyframes dtLiveFlow {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+.progress-fill.live-flow {
+  background: linear-gradient(90deg, #10b981 0%, #34d399 35%, #38bdf8 50%, #34d399 65%, #10b981 100%);
+  background-size: 200% 100%;
+  animation: dtLiveFlow 1.6s linear infinite;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.45);
+}
+
+body.reduce-motion .progress-fill.live-flow {
+  animation: none;
+}
+
+#view-business .tabs,
+#view-business .filter-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 4px;
+  gap: 8px;
+}
+
+#view-business .tabs::-webkit-scrollbar,
+#view-business .filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+#view-business .tab-btn,
+#view-business .filter-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 38px;
+  padding: 8px 15px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+#view-business .card {
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(18, 28, 48, 0.94) 0%, rgba(11, 18, 34, 0.96) 100%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+
+#view-business button.card {
+  transition: transform 0.14s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+#view-business button.card:active {
+  transform: scale(0.98);
+}
+
+#view-business .btn {
+  border-radius: 12px;
+  min-height: 40px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+#view-business .btn-sm {
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 10px;
+}
+
+@media (max-width: 640px) {
+  #view-business .product-stats-row {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border-subtle);
+  }
+  #view-business .grid-2,
+  #view-business .grid-3,
+  #view-business .grid-kpi-3 {
+    gap: 10px;
+  }
+  #view-business .card {
+    padding: 13px;
+  }
+  #view-business .btn {
+    min-height: 42px;
+  }
+}

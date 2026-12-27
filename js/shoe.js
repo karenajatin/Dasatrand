@@ -834,7 +834,7 @@
         ${powerBanner}
 
         <div class="progress-bar" style="height:10px;">
-          <div class="progress-fill" style="width:${r.isRunning ? r.stageInfo.pct : 0}%;transition:width 0.3s ease;"></div>
+          <div id="shoe-progress-fill" class="progress-fill ${r.isRunning ? 'live-flow' : ''}" style="width:${r.isRunning ? r.stageInfo.pct : 0}%;transition:width 0.35s linear;"></div>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);" class="tabular">
           <span>${r.stageInfo.stage} · ${r.stageInfo.pct}% (${formatTrainTime(r.prodTimeSec)}/pair)</span>
