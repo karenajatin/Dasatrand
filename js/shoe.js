@@ -87,7 +87,16 @@
   const ELEC_PER_EMPLOYEE = 20;
   const MAX_UNPAID_ELEC_DAYS = 3;
 
-  let activeTab = 'space'; // 'floor' | 'space' | 'machines' | 'materials' | 'employees'
+  const TAB_STORAGE_KEY = 'dt_shoe_tab';
+  const VALID_TABS = ['floor', 'space', 'power', 'machines', 'materials', 'employees'];
+  let activeTab = (() => {
+    try {
+      const saved = localStorage.getItem(TAB_STORAGE_KEY);
+      return VALID_TABS.includes(saved) ? saved : 'space';
+    } catch (_) {
+      return 'space';
+    }
+  })();
   let floorFilter = 'all'; // 'all' | 'active' | 'empty' | 'broken' | 'renew'
   let floorShowLimit = 25;
 
@@ -1390,66 +1399,79 @@
       { id: 'renew', label: `Renew (${renewSlots.length})` }
     ].map((p) => `<button type="button" class="filter-pill ${floorFilter === p.id ? 'active' : ''}" data-shoe-floor-filter="${p.id}">${p.label}</button>`).join('');
 
-    const slotCards = visibleSlots.length === 0
-      ? `<div class="card empty-state">${f.machineSlots.length === 0 ? 'Buy machines first to assign craftsmen on the floor.' : 'No machines match this filter.'}</div>`
-      : visibleSlots.map((slot) => {
-          const mDef = MACHINES[slot.type];
-          const assigned = slot.assignedEmployeeId ? f.employees.find((e) => e.id === slot.assignedEmployeeId) : null;
-          const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && (f.materials[r.mat.id] || 0) >= 1);
-          const mBase = (mDef && mDef.baseCost) || 2000;
-          const renewCost = Math.round(mBase * 0.5);
-          const statusTag = slot.broken
-            ? `<span class="tag tag-red">Broken</span>`
-            : slot.needsRenew
-              ? `<span class="tag tag-red">Renew (100d)</span>`
-              : assigned
-                ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
-                : `<span class="tag tag-red">Empty</span>`;
-
-          const maintenanceHtml = slot.broken
-            ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-repair="${slot.id}" ${state.cash >= slot.repairCost ? '' : 'disabled'}>Repair · ${U.formatMoney(slot.repairCost)}</button>`
-            : slot.needsRenew
-              ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-renew="${slot.id}" ${state.cash >= renewCost ? '' : 'disabled'}>Renew 50% · ${U.formatMoney(renewCost)}</button>`
-              : '';
-
-          const actionHtml = maintenanceHtml || (assigned
-            ? `<button type="button" class="btn btn-sm btn-secondary" data-shoe-unassign="${slot.id}">Remove Staff</button>`
-            : idleStaff.length > 0
-              ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <select class="select" data-shoe-assign-sel="${slot.id}" style="flex:1;min-width:130px;padding:6px 8px;font-size:12px;">
-                    ${idleStaff.map((e) => `<option value="${e.id}">${U.escapeHtml(e.name)} (Cut ${e.skills.cutting} · Stitch ${e.skills.stitching} · Sole ${e.skills.soling} · Design ${e.skills.design})</option>`).join('')}
-                  </select>
-                  <button type="button" class="btn btn-sm btn-primary" data-shoe-assign="${slot.id}">Assign</button>
-                </div>`
-              : `<span class="text-muted" style="font-size:12px;">No idle staff available — hire in Employees tab</span>`);
-
-          return `
-            <div class="card stack-md" style="padding:14px;border-color:${slot.broken || slot.needsRenew ? 'rgba(244,63,94,0.55)' : isWorking ? 'rgba(16,185,129,0.5)' : 'var(--border-subtle)'};">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <div>
-                  <strong>${mDef ? mDef.name : slot.type}</strong>
-                  <div style="font-size:12px;color:var(--text-secondary);">${mDef ? mDef.desc : slot.type} · Wear: ${slot.workingDays || 0}/100d</div>
-                </div>
-                ${statusTag}
-              </div>
-              <div style="font-size:13px;font-weight:600;color:${assigned ? 'var(--text-primary)' : 'var(--text-muted)'};">
-                ${assigned
-                  ? `Staff: ${U.escapeHtml(assigned.name)} (Cut ${assigned.skills.cutting} · Stitch ${assigned.skills.stitching} · Sole ${assigned.skills.soling} · Design ${assigned.skills.design})`
-                  : 'Empty slot · Assign staff to run this stage'}
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                ${actionHtml}
-                <button type="button" class="btn btn-sm btn-danger" data-shoe-sell-slot="${slot.id}" style="margin-left:auto;">
-                  Sell · ${U.formatMoney(Math.round(mBase * Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100))}
-                </button>
-              </div>
-            </div>
-          `;
-        }).join('');
-
     const idleHtml = idleStaff.length === 0
       ? `<span class="text-muted" style="font-size:12px;">All available staff are assigned.</span>`
       : idleStaff.map((e) => `<span class="tag tag-amber">${U.escapeHtml(e.name)} (Idle)</span>`).join('');
+
+    const tableRows = visibleSlots.map((slot) => {
+      const mDef = MACHINES[slot.type];
+      const assigned = slot.assignedEmployeeId ? f.employees.find((e) => e.id === slot.assignedEmployeeId) : null;
+      const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && (f.materials[r.mat.id] || 0) >= 1);
+      const mBase = (mDef && mDef.baseCost) || 2000;
+      const renewCost = Math.round(mBase * 0.5);
+      const sellVal = Math.round(mBase * Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100);
+      const statusTag = slot.broken
+        ? `<span class="tag tag-red">Broken</span>`
+        : slot.needsRenew
+          ? `<span class="tag tag-red">Renew (100d)</span>`
+          : assigned
+            ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
+            : `<span class="tag tag-red">Empty</span>`;
+
+      const maintenanceHtml = slot.broken
+        ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-repair="${slot.id}" ${state.cash >= slot.repairCost ? '' : 'disabled'}>Repair · ${U.formatMoney(slot.repairCost)}</button>`
+        : slot.needsRenew
+          ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-renew="${slot.id}" ${state.cash >= renewCost ? '' : 'disabled'}>Renew 50% · ${U.formatMoney(renewCost)}</button>`
+          : '';
+
+      const actionHtml = maintenanceHtml || (assigned
+        ? `<button type="button" class="btn btn-sm btn-secondary" data-shoe-unassign="${slot.id}">Remove Staff</button>`
+        : idleStaff.length > 0
+          ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">
+              <select class="select" data-shoe-assign-sel="${slot.id}" style="min-width:140px;padding:4px 6px;font-size:11px;">
+                ${idleStaff.map((e) => `<option value="${e.id}">${U.escapeHtml(e.name)} (C${e.skills.cutting} S${e.skills.stitching} So${e.skills.soling} D${e.skills.design})</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-sm btn-primary" data-shoe-assign="${slot.id}" style="padding:4px 8px;font-size:11px;">Assign</button>
+            </div>`
+          : `<span class="text-muted" style="font-size:11px;">No idle staff</span>`);
+
+      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+        <td style="padding:8px 6px;min-width:145px;">
+          <div style="font-weight:700;">${mDef ? mDef.name : slot.type}</div>
+          <div class="text-muted" style="font-size:11px;">${mDef ? mDef.desc : slot.type}</div>
+        </td>
+        <td style="padding:8px 6px;min-width:145px;">
+          ${assigned
+            ? `<div style="font-weight:600;">${U.escapeHtml(assigned.name)}</div><div class="text-muted" style="font-size:11px;">Cut ${assigned.skills.cutting} · Stitch ${assigned.skills.stitching} · Sole ${assigned.skills.soling} · Design ${assigned.skills.design}</div>`
+            : `<span class="text-muted" style="font-size:11px;">Empty slot</span>`}
+        </td>
+        <td style="padding:8px 6px;white-space:nowrap;" class="tabular">${slot.workingDays || 0}/100d</td>
+        <td style="padding:8px 6px;white-space:nowrap;">${statusTag}</td>
+        <td style="padding:8px 6px;min-width:225px;">
+          <div style="display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;">
+            ${actionHtml}
+            <button type="button" class="btn btn-sm btn-danger" data-shoe-sell-slot="${slot.id}" style="padding:4px 8px;font-size:11px;">Sell · ${U.formatMoney(sellVal)}</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+
+    const tableHtml = visibleSlots.length === 0
+      ? `<div class="card empty-state">${f.machineSlots.length === 0 ? 'Buy machines first to assign craftsmen on the floor.' : 'No machines match this filter.'}</div>`
+      : `<div class="card" style="padding:10px;overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+              <tr style="border-bottom:1px solid var(--border-subtle);text-align:left;color:var(--text-secondary);">
+                <th style="padding:8px 6px;">Machine</th>
+                <th style="padding:8px 6px;">Staff</th>
+                <th style="padding:8px 6px;">Wear</th>
+                <th style="padding:8px 6px;">Status</th>
+                <th style="padding:8px 6px;text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>${tableRows}</tbody>
+          </table>
+        </div>`;
 
     return `
       <div class="stack-md">
@@ -1470,7 +1492,7 @@
           </div>
           <div class="filter-bar">${filterPills}</div>
         </div>
-        <div class="grid-2">${slotCards}</div>
+        ${tableHtml}
         ${filtered.length > visibleSlots.length ? `<button type="button" class="btn btn-secondary btn-block" id="shoe-floor-more">Show More (${filtered.length - visibleSlots.length} remaining)</button>` : ''}
         <div class="card" style="padding:12px;">
           <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">Free Staff (${idleStaff.length})</div>
@@ -1537,6 +1559,7 @@
     container.querySelectorAll('[data-shoe-tab]').forEach((b) => {
       b.addEventListener('click', () => {
         activeTab = b.getAttribute('data-shoe-tab');
+        try { localStorage.setItem(TAB_STORAGE_KEY, activeTab); } catch (_) {}
         app.renderActiveView();
       });
     });

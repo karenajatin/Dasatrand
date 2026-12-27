@@ -68,10 +68,18 @@
   const TAILOR_WAGE_PER_MONTH = 200; // billed 1/30 daily while working
   const MAX_SKILL_LEVEL = 10;
 
-  let activeTab = 'overview'; // 'overview' | 'floor' | 'space' | 'machines' | 'tailors' | 'materials'
+  const TAB_STORAGE_KEY = 'dt_factory_tab';
+  const VALID_TABS = ['overview', 'floor', 'space', 'power', 'machines', 'tailors', 'materials'];
+  let activeTab = (() => {
+    try {
+      const saved = localStorage.getItem(TAB_STORAGE_KEY);
+      return VALID_TABS.includes(saved) ? saved : 'overview';
+    } catch (_) {
+      return 'overview';
+    }
+  })();
   let floorFilter = 'all'; // 'all' | 'active' | 'empty' | 'broken' | 'renew'
   let floorTypeFilter = 'all'; // 'all' | 'stitcher' | 'auto_sew' | 'loom'
-  let floorViewMode = 'cards'; // 'cards' | 'table'
   let floorShowLimit = 25; // Pagination cap for smooth 1000+ machine rendering
 
   const ELEC_BASE_COST = 100; // Base $100/month + per-machine electricity (no per-tailor fee, no factory seal)
@@ -1407,99 +1415,79 @@
       { id: 'loom', label: 'Loom' }
     ].map((p) => `<button type="button" class="filter-pill ${floorTypeFilter === p.id ? 'active' : ''}" data-floor-type="${p.id}">${p.label}</button>`).join('');
 
-    const slotCards = visibleSlots.length === 0
-      ? `<div class="card empty-state">${f.machineSlots.length === 0 ? 'Buy a machine first to see floor slots.' : 'No machines match this filter.'}</div>`
-      : visibleSlots.map((slot) => {
-          const mDef = MACHINES[slot.type];
-          const assigned = slot.assignedTailorId ? f.tailors.find((t) => t.id === slot.assignedTailorId) : null;
-          const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && r.matStock > 0);
-          const mBase = (mDef && mDef.baseCost) || 100;
-          const renewCost = Math.round(mBase * 0.2);
-          const statusTag = slot.broken
-            ? `<span class="tag tag-red">Broken</span>`
-            : slot.needsRenew
-              ? `<span class="tag tag-red">Renew (100d)</span>`
-              : assigned
-                ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
-                : `<span class="tag tag-red">Empty</span>`;
-
-          const maintenanceHtml = slot.broken
-            ? `<button type="button" class="btn btn-sm btn-danger" data-repair-slot="${slot.id}" ${state.cash >= slot.repairCost ? '' : 'disabled'}>Repair · ${U.formatMoney(slot.repairCost)}</button>`
-            : slot.needsRenew
-              ? `<button type="button" class="btn btn-sm btn-danger" data-renew-slot="${slot.id}" ${state.cash >= renewCost ? '' : 'disabled'}>Renew 20% · ${U.formatMoney(renewCost)}</button>`
-              : '';
-
-          const actionHtml = maintenanceHtml || (assigned
-            ? `<button type="button" class="btn btn-sm btn-secondary" data-unassign-slot="${slot.id}">Remove Tailor</button>`
-            : idleTailors.length > 0
-              ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <select class="select" data-assign-select="${slot.id}" style="flex:1;min-width:130px;padding:6px 8px;font-size:12px;">
-                    ${idleTailors.map((t) => `<option value="${t.id}">${U.escapeHtml(t.name)} (Speed Lv ${t.speedLv}, Quality Lv ${t.qualityLv})</option>`).join('')}
-                  </select>
-                  <button type="button" class="btn btn-sm btn-primary" data-assign-slot="${slot.id}">Assign</button>
-                </div>`
-              : `<span class="text-muted" style="font-size:12px;">No idle tailors available — hire in Tailors tab</span>`);
-
-          return `
-            <div class="card stack-md" style="padding:14px;border-color:${slot.broken || slot.needsRenew ? 'rgba(244,63,94,0.55)' : isWorking ? 'rgba(16,185,129,0.5)' : 'var(--border-subtle)'};">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <div>
-                  <strong>${mDef ? mDef.name : slot.type}</strong>
-                  <div class="text-muted" style="font-size:12px;">Base output: ${(mDef ? mDef.speedPerMin * (10 / 24) : 0).toFixed(1)} cloth/hr · Wear: ${slot.workingDays || 0}/100d</div>
-                </div>
-                ${statusTag}
-              </div>
-              <div style="font-size:13px;font-weight:600;color:${assigned ? 'var(--text-primary)' : 'var(--text-muted)'};">
-                ${assigned
-                  ? `Tailor: ${U.escapeHtml(assigned.name)} (Speed Lv ${assigned.speedLv}, Quality Lv ${assigned.qualityLv})`
-                  : 'Empty slot · No cloth produced until a tailor is assigned'}
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                ${actionHtml}
-                <button type="button" class="btn btn-sm btn-danger" data-sell-slot="${slot.id}" style="margin-left:auto;">
-                  Sell · ${U.formatMoney(Math.round(mBase * Math.max(40, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100))}
-                </button>
-              </div>
-            </div>
-          `;
-        }).join('');
-
     const idleHtml = idleTailors.length === 0
       ? `<span class="text-muted" style="font-size:12px;">All available tailors are assigned.</span>`
       : idleTailors.map((t) => `<span class="tag tag-amber">${U.escapeHtml(t.name)} (Idle)</span>`).join('');
 
-    const tableHtml = `
-      <div class="card" style="padding:10px;overflow-x:auto;">
-        <table style="width:100%;border-collapse:collapse;font-size:12px;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--border-subtle);text-align:left;color:var(--text-secondary);">
-              <th style="padding:6px;">Machine</th>
-              <th style="padding:6px;">Tailor</th>
-              <th style="padding:6px;">Wear</th>
-              <th style="padding:6px;">Status</th>
-              <th style="padding:6px;text-align:right;">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${visibleSlots.map((slot) => {
-              const mDef = MACHINES[slot.type];
-              const assigned = slot.assignedTailorId ? f.tailors.find((t) => t.id === slot.assignedTailorId) : null;
-              const st = slot.broken ? 'Broken' : slot.needsRenew ? 'Renew' : assigned ? 'Active' : 'Empty';
-              const stCls = slot.broken || slot.needsRenew || !assigned ? 'tag-red' : 'tag-green';
-              const mBase = (mDef && mDef.baseCost) || 100;
-              const sellVal = Math.round(mBase * Math.max(40, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100);
-              return `<tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                <td style="padding:6px;font-weight:700;">${mDef ? mDef.name : slot.type}</td>
-                <td style="padding:6px;">${assigned ? U.escapeHtml(assigned.name) : '—'}</td>
-                <td style="padding:6px;" class="tabular">${slot.workingDays || 0}/100d</td>
-                <td style="padding:6px;"><span class="tag ${stCls}">${st}</span></td>
-                <td style="padding:6px;text-align:right;"><button type="button" class="btn btn-sm btn-danger" data-sell-slot="${slot.id}" style="min-height:26px;padding:2px 8px;font-size:11px;">Sell ${U.formatMoney(sellVal)}</button></td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-    `;
+    const tableRows = visibleSlots.map((slot) => {
+      const mDef = MACHINES[slot.type];
+      const assigned = slot.assignedTailorId ? f.tailors.find((t) => t.id === slot.assignedTailorId) : null;
+      const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && r.matStock > 0);
+      const mBase = (mDef && mDef.baseCost) || 100;
+      const renewCost = Math.round(mBase * 0.2);
+      const sellVal = Math.round(mBase * Math.max(40, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100);
+      const statusTag = slot.broken
+        ? `<span class="tag tag-red">Broken</span>`
+        : slot.needsRenew
+          ? `<span class="tag tag-red">Renew (100d)</span>`
+          : assigned
+            ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
+            : `<span class="tag tag-red">Empty</span>`;
+
+      const maintenanceHtml = slot.broken
+        ? `<button type="button" class="btn btn-sm btn-danger" data-repair-slot="${slot.id}" ${state.cash >= slot.repairCost ? '' : 'disabled'}>Repair · ${U.formatMoney(slot.repairCost)}</button>`
+        : slot.needsRenew
+          ? `<button type="button" class="btn btn-sm btn-danger" data-renew-slot="${slot.id}" ${state.cash >= renewCost ? '' : 'disabled'}>Renew 20% · ${U.formatMoney(renewCost)}</button>`
+          : '';
+
+      const actionHtml = maintenanceHtml || (assigned
+        ? `<button type="button" class="btn btn-sm btn-secondary" data-unassign-slot="${slot.id}">Remove Tailor</button>`
+        : idleTailors.length > 0
+          ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">
+              <select class="select" data-assign-select="${slot.id}" style="min-width:135px;padding:4px 6px;font-size:11px;">
+                ${idleTailors.map((t) => `<option value="${t.id}">${U.escapeHtml(t.name)} (Spd ${t.speedLv}, Qly ${t.qualityLv})</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-sm btn-primary" data-assign-slot="${slot.id}" style="padding:4px 8px;font-size:11px;">Assign</button>
+            </div>`
+          : `<span class="text-muted" style="font-size:11px;">No idle tailor</span>`);
+
+      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+        <td style="padding:8px 6px;min-width:140px;">
+          <div style="font-weight:700;">${mDef ? mDef.name : slot.type}</div>
+          <div class="text-muted tabular" style="font-size:11px;">${(mDef ? mDef.speedPerMin * (10 / 24) : 0).toFixed(1)} cloth/hr</div>
+        </td>
+        <td style="padding:8px 6px;min-width:130px;">
+          ${assigned
+            ? `<div style="font-weight:600;">${U.escapeHtml(assigned.name)}</div><div class="text-muted" style="font-size:11px;">Speed Lv ${assigned.speedLv} · Quality Lv ${assigned.qualityLv}</div>`
+            : `<span class="text-muted" style="font-size:11px;">Empty slot</span>`}
+        </td>
+        <td style="padding:8px 6px;white-space:nowrap;" class="tabular">${slot.workingDays || 0}/100d</td>
+        <td style="padding:8px 6px;white-space:nowrap;">${statusTag}</td>
+        <td style="padding:8px 6px;min-width:220px;">
+          <div style="display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;">
+            ${actionHtml}
+            <button type="button" class="btn btn-sm btn-danger" data-sell-slot="${slot.id}" style="padding:4px 8px;font-size:11px;">Sell · ${U.formatMoney(sellVal)}</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+
+    const tableHtml = visibleSlots.length === 0
+      ? `<div class="card empty-state">${f.machineSlots.length === 0 ? 'Buy a machine first to see floor slots.' : 'No machines match this filter.'}</div>`
+      : `<div class="card" style="padding:10px;overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+              <tr style="border-bottom:1px solid var(--border-subtle);text-align:left;color:var(--text-secondary);">
+                <th style="padding:8px 6px;">Machine</th>
+                <th style="padding:8px 6px;">Tailor</th>
+                <th style="padding:8px 6px;">Wear</th>
+                <th style="padding:8px 6px;">Status</th>
+                <th style="padding:8px 6px;text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>${tableRows}</tbody>
+          </table>
+        </div>`;
 
     return `
       <div class="stack-md">
@@ -1521,12 +1509,11 @@
             <button type="button" class="btn btn-sm btn-secondary" id="fac-bulk-remove" ${r.workingSlots > 0 ? '' : 'disabled'}>Remove All</button>
             ${brokenSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-bulk-repair">Repair All (${U.formatMoney(repairTotal)})</button>` : ''}
             ${renewSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-bulk-renew">Renew All (${U.formatMoney(renewTotal)})</button>` : ''}
-            <button type="button" class="btn btn-sm btn-secondary" id="fac-view-toggle" style="margin-left:auto;">${floorViewMode === 'cards' ? 'Table View' : 'Card View'}</button>
           </div>
           <div class="filter-bar">${filterPills}</div>
           <div class="filter-bar">${typePills}</div>
         </div>
-        ${floorViewMode === 'table' && visibleSlots.length > 0 ? tableHtml : `<div class="grid-2">${slotCards}</div>`}
+        ${tableHtml}
         ${filtered.length > visibleSlots.length ? `<button type="button" class="btn btn-secondary btn-block" id="fac-floor-more">Show More (${filtered.length - visibleSlots.length} remaining)</button>` : ''}
         <div class="card" style="padding:12px;">
           <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">Free Tailors (${idleTailors.length})</div>
@@ -1596,7 +1583,11 @@
     `;
 
     container.querySelectorAll('[data-ftab]').forEach((b) => {
-      b.addEventListener('click', () => { activeTab = b.getAttribute('data-ftab'); render(app); });
+      b.addEventListener('click', () => {
+        activeTab = b.getAttribute('data-ftab');
+        try { localStorage.setItem(TAB_STORAGE_KEY, activeTab); } catch (_) {}
+        render(app);
+      });
     });
     const payElecBtn = document.getElementById('fac-pay-elec-btn');
     if (payElecBtn) payElecBtn.addEventListener('click', () => payElectricityBill(app));
@@ -1639,11 +1630,6 @@
         floorShowLimit = 25;
         render(app);
       });
-    });
-    const viewToggle = document.getElementById('fac-view-toggle');
-    if (viewToggle) viewToggle.addEventListener('click', () => {
-      floorViewMode = floorViewMode === 'cards' ? 'table' : 'cards';
-      render(app);
     });
     const bulkHireFill = document.getElementById('fac-bulk-hirefill');
     if (bulkHireFill) bulkHireFill.addEventListener('click', () => bulkHireAndFill(app, selectedHireLevel));

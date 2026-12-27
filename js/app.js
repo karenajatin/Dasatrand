@@ -19,6 +19,31 @@
   };
 
   const VIEW_ORDER = ['dashboard', 'tasks', 'upgrades', 'business', 'stats', 'settings'];
+  const ROUTE_STORAGE_KEY = 'dt_last_route';
+
+  function saveLastRoute(view, business) {
+    try {
+      localStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify({ view: view || 'dashboard', business: business || null }));
+    } catch (_) {}
+  }
+
+  function loadLastRoute() {
+    try {
+      const raw = localStorage.getItem(ROUTE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && VIEW_META[parsed.view]) {
+          return {
+            view: parsed.view,
+            business: parsed.business === 'cloth' || parsed.business === 'shoe' ? parsed.business : null
+          };
+        }
+      }
+    } catch (_) {}
+    const hash = (window.location.hash || '').replace(/^#/, '');
+    if (VIEW_META[hash]) return { view: hash, business: null };
+    return { view: 'dashboard', business: null };
+  }
 
   const app = {
     state: null,
@@ -33,6 +58,10 @@
       this.injectStaticIcons();
       document.body.classList.toggle('reduce-motion', !this.state.settings.animationsEnabled);
 
+      const savedRoute = loadLastRoute();
+      this.activeView = savedRoute.view;
+      this.activeBusiness = savedRoute.view === 'business' ? savedRoute.business : null;
+
       this.bindNavigation();
       this.bindGlobalKeys();
       this.bindHistoryBack();
@@ -40,7 +69,7 @@
       this.checkMilestones(true);
 
       this.updateHud();
-      this.renderActiveView();
+      this.navigate(this.activeView, { skipHistory: true, preserveBusiness: true });
       this.startLoops();
 
       if (!this.state.account) {
@@ -278,7 +307,7 @@
     bindHistoryBack() {
       if (!window.history || !window.history.pushState) return;
       try {
-        window.history.replaceState({ view: 'dashboard', taskOpen: false }, '', '#dashboard');
+        window.history.replaceState({ view: this.activeView || 'dashboard', taskOpen: false }, '', `#${this.activeView || 'dashboard'}`);
       } catch (_) {}
 
       window.addEventListener('popstate', (e) => {
@@ -314,10 +343,12 @@
     navigate(viewId, opts) {
       if (!VIEW_META[viewId]) return;
       const skipHistory = opts && opts.skipHistory;
+      const preserveBusiness = opts && opts.preserveBusiness;
       if (viewId !== this.activeView) global.DTTasks.clearTimers();
       if (viewId === 'tasks' && !skipHistory) global.DTTasks.closeMobileTask();
-      if (viewId === 'business' && !skipHistory) this.activeBusiness = null;
+      if (viewId === 'business' && !skipHistory && !preserveBusiness) this.activeBusiness = null;
       this.activeView = viewId;
+      saveLastRoute(this.activeView, this.activeBusiness);
 
       if (!skipHistory && window.history && window.history.pushState) {
         const cur = window.history.state;
@@ -426,6 +457,7 @@
         container.querySelectorAll('[data-biz-open]').forEach((btn) => {
           btn.addEventListener('click', () => {
             this.activeBusiness = btn.getAttribute('data-biz-open');
+            saveLastRoute(this.activeView, this.activeBusiness);
             this.renderBusinessView();
             window.scrollTo(0, 0);
           });
@@ -453,11 +485,13 @@
       const backBtn = container.querySelector('#biz-back-btn');
       if (backBtn) backBtn.addEventListener('click', () => {
         this.activeBusiness = null;
+        saveLastRoute(this.activeView, this.activeBusiness);
         this.renderBusinessView();
       });
       container.querySelectorAll('[data-biz-switch]').forEach((b) => {
         b.addEventListener('click', () => {
           this.activeBusiness = b.getAttribute('data-biz-switch');
+          saveLastRoute(this.activeView, this.activeBusiness);
           this.renderBusinessView();
         });
       });
