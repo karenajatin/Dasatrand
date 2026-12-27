@@ -24,12 +24,12 @@
   const MAX_DAILY_INCOME = 250000;
   const BASE_PAIR_SELL_PRICE = 1800; // 5x scaled ($360 -> $1,800)
   const BASE_STAGE_SECS = {
-    cutting: 120,   // 2 min
-    stitching: 180, // 3 min
-    soling: 120,    // 2 min
-    finishing: 60   // 1 min
+    cutting: 6,     // 6 sec
+    stitching: 9,   // 9 sec
+    soling: 6,      // 6 sec
+    finishing: 3    // 3 sec
   };
-  const TOTAL_BASE_SEC = 480; // 8 min total per pair
+  const TOTAL_BASE_SEC = 24; // 24 real sec total per pair
 
   const SPACE_TIERS = SPACE_NAMES.map((name, i) => {
     const tier = i + 1;
@@ -49,10 +49,10 @@
 
   // 4 Modular Machines (5x scaled; repair & renew auto-scale with baseCost)
   const MACHINES = {
-    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials (2m)', baseCost: 12000, growth: 1.15, size: 1, icon: 'scissors' },
-    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body (3m)', baseCost: 18000, growth: 1.15, size: 2, icon: 'edit' },
-    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles (2m)', baseCost: 12000, growth: 1.15, size: 3, icon: 'layers' },
-    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging (1m)', baseCost: 6000, growth: 1.15, size: 1, icon: 'sparkles' }
+    cutting: { id: 'cutting', name: 'Cutting Machine', desc: 'Prepares raw materials (6s)', baseCost: 12000, growth: 1.15, size: 1, icon: 'scissors' },
+    stitching: { id: 'stitching', name: 'Stitching Machine', desc: 'Creates shoe upper body (9s)', baseCost: 18000, growth: 1.15, size: 2, icon: 'edit' },
+    soling: { id: 'soling', name: 'Soling Machine', desc: 'Attaches soles (6s)', baseCost: 12000, growth: 1.15, size: 3, icon: 'layers' },
+    finishing: { id: 'finishing', name: 'Finishing Machine', desc: 'Polishing & packaging (3s)', baseCost: 6000, growth: 1.15, size: 1, icon: 'sparkles' }
   };
   const MACHINE_ORDER = ['cutting', 'stitching', 'soling', 'finishing'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity bill (30 game days)
@@ -501,7 +501,7 @@
     const effectiveMachines = Math.max(1, Math.pow(minStaffed, 0.75) + extraStaffed * 0.15);
     const skillSpeedMult = 1 + (stitchLv - 1) * 0.15;
     const prodTimeSec = allStagesStaffed
-      ? Math.max(20, Math.round(TOTAL_BASE_SEC / (effectiveMachines * skillSpeedMult)))
+      ? Math.max(1, Math.round(TOTAL_BASE_SEC / (effectiveMachines * skillSpeedMult)))
       : TOTAL_BASE_SEC;
 
     // Cutting reduces waste, Soling improves quality, Design boosts sell price
