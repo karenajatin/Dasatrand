@@ -127,13 +127,13 @@
   const MAX_UNPAID_ELEC_DAYS = 3;
 
   const TAB_STORAGE_KEY = 'dt_shoe_tab';
-  const VALID_TABS = ['floor', 'space', 'power', 'machines', 'materials', 'employees'];
+  const VALID_TABS = ['overview', 'floor', 'space', 'power', 'machines', 'materials', 'employees'];
   let activeTab = (() => {
     try {
       const saved = localStorage.getItem(TAB_STORAGE_KEY);
-      return VALID_TABS.includes(saved) ? saved : 'space';
+      return VALID_TABS.includes(saved) ? saved : 'overview';
     } catch (_) {
-      return 'space';
+      return 'overview';
     }
   })();
   let floorFilter = 'all'; // 'all' | 'active' | 'empty' | 'broken' | 'renew'
@@ -1606,9 +1606,19 @@
       { id: 'materials', label: 'Raw Materials' },
       { id: 'employees', label: 'Employees' }
     ];
-    const mgmtBtnHtml = `<button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="floor" style="border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.55)'};white-space:nowrap;">${U.icon('settings')} Management</button>`;
+    const topRowHtml = `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm ${activeTab === 'overview' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="overview" style="flex:1;border-color:${activeTab === 'overview' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
+          ${U.icon('layers')} Overview
+        </button>
+        <button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="floor" style="flex:1;border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
+          ${U.icon('settings')} Management
+        </button>
+      </div>
+    `;
     let body = '';
-    if (activeTab === 'floor') body = renderFloor(app.state, f, r);
+    if (activeTab === 'overview') body = renderHeaderSummary(f, r);
+    else if (activeTab === 'floor') body = renderFloor(app.state, f, r);
     else if (activeTab === 'space') body = renderSpace(app.state, f);
     else if (activeTab === 'power') body = renderPower(app.state, f, r);
     else if (activeTab === 'machines') body = renderMachines(app.state, f, r);
@@ -1632,13 +1642,8 @@
 
     return `
       <div class="stack-md">
-        ${renderHeaderSummary(f, r)}
         <div class="biz-sticky-nav">
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="floor" style="width:100%;border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
-              ${U.icon('settings')} Management
-            </button>
-          </div>
+          ${topRowHtml}
           <div class="filter-bar">
             ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
           </div>
