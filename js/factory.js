@@ -668,16 +668,72 @@
     app.onStateChanged();
   }
 
-  function buyMachine(app, machineId) {
+  function openLiveQtyModal(title, unitPrice, maxQty, currentQty, onConfirm) {
+    const root = document.getElementById('modal-root');
+    if (!root) return;
+    const initVal = Math.max(1, Math.min(maxQty > 0 ? maxQty : 999999, Math.floor(Number(currentQty) || 10)));
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true" aria-label="${U.escapeHtml(title)}">
+        <div class="modal-header">
+          <h3>${U.escapeHtml(title)}</h3>
+          <button type="button" class="icon-btn" data-close aria-label="Close">${U.icon('x')}</button>
+        </div>
+        <div class="modal-body stack-md">
+          <div style="display:flex;gap:10px;align-items:center;">
+            <input type="number" class="input tabular" id="live-qty-input" min="1" value="${initVal}" style="flex:1;" />
+            <div style="min-width:120px;text-align:right;">
+              <div class="text-muted" style="font-size:11px;">Total Price</div>
+              <strong class="tabular" id="live-qty-total" style="font-size:16px;color:var(--green-400);">${U.formatMoney(initVal * unitPrice)}</strong>
+            </div>
+          </div>
+          <div class="text-muted tabular" style="font-size:12px;">
+            Unit: ${U.formatMoney(unitPrice)} · Max fits/affordable: ${maxQty}
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-sm btn-secondary" data-close>Cancel</button>
+            <button type="button" class="btn btn-sm btn-primary" id="live-qty-ok">Save &amp; Buy</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const inputEl = backdrop.querySelector('#live-qty-input');
+    const totalEl = backdrop.querySelector('#live-qty-total');
+    const close = () => backdrop.remove();
+    inputEl.addEventListener('input', () => {
+      const q = Math.max(0, Math.floor(Number(inputEl.value) || 0));
+      totalEl.textContent = U.formatMoney(q * unitPrice);
+      totalEl.style.color = q > maxQty ? '#f87171' : 'var(--green-400)';
+    });
+    backdrop.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('#live-qty-ok').addEventListener('click', () => {
+      const q = Math.floor(Number(inputEl.value) || 0);
+      if (Number.isFinite(q) && q > 0) onConfirm(q);
+      close();
+    });
+    root.innerHTML = '';
+    root.appendChild(backdrop);
+    inputEl.focus();
+  }
+
+  function buyMachine(app, machineId, qty) {
     const f = ensureFactory(app.state);
     const cap = getTotalSpaceCapacity(f);
     if (cap.totalCount <= 0) return;
     const def = MACHINES[machineId];
     const usedUnits = getUsedSpaceUnits(f);
-    if (usedUnits + def.size > cap.maxUnits) return;
-    const cost = getMachineCost(machineId, f.machines[machineId] || 0);
-    if (!spend(app.state, f, cost, `Machine: ${def.name}`, `+${def.speedPerMin} cloth/min`)) return;
-    f.machines[machineId] = (f.machines[machineId] || 0) + 1;
+    const freeUnits = Math.max(0, cap.maxUnits - usedUnits);
+    const count = Math.max(1, Math.floor(Number(qty) || 1));
+    const unitCost = getMachineCost(machineId);
+    const maxBySpace = Math.floor(freeUnits / def.size);
+    const maxByCash = Math.floor(app.state.cash / unitCost);
+    const buyCount = Math.min(count, maxBySpace, maxByCash);
+    if (buyCount <= 0) return;
+    const totalCost = unitCost * buyCount;
+    if (!spend(app.state, f, totalCost, `Machine: ${def.name} ×${buyCount}`, `+${def.speedPerMin * buyCount} cloth/min`)) return;
+    f.machines[machineId] = (f.machines[machineId] || 0) + buyCount;
     U.playSound('upgrade');
     app.onStateChanged();
   }
@@ -1042,16 +1098,38 @@
     `;
   }
 
+  function bulkUnhireFree(app) {
+    const f = ensureFactory(app.state);
+    const freeCount = f.tailors.filter((t) => !t.training && !t.assignedMachineId).length;
+    if (freeCount <= 0) return;
+    const pending = Math.ceil(Number(f.accruedWages) || 0);
+    if (pending > 0 && app.state.cash > 0) {
+      const paid = Math.min(app.state.cash, pending);
+      app.state.cash = Math.max(0, Math.round(app.state.cash - paid));
+      f.totalExpenses = Math.round((f.totalExpenses || 0) + paid);
+      f.accruedWages = 0;
+    }
+    f.tailors = f.tailors.filter((t) => t.training || t.assignedMachineId);
+    S.addLedgerEntry(app.state, 'task', `Unhired ${freeCount} Free Tailors`, 'Bulk release', 0);
+    U.playSound('click');
+    app.onStateChanged();
+  }
+
   function renderMachines(state, f, r) {
     const cap = getTotalSpaceCapacity(f);
     const maxUnits = cap.maxUnits;
     const usedUnits = getUsedSpaceUnits(f);
+    const freeUnits = Math.max(0, maxUnits - usedUnits);
+    const customMachQty = Math.max(1, Math.floor(Number(f.customMachQty) || 10));
     const cards = MACHINE_ORDER.map((id) => {
       const m = MACHINES[id];
       const owned = f.machines[id] || 0;
-      const cost = getMachineCost(id, owned);
-      const fits = usedUnits + m.size <= maxUnits;
-      const can = cap.totalCount > 0 && fits && state.cash >= cost;
+      const cost = getMachineCost(id);
+      const maxFit = Math.floor(freeUnits / m.size);
+      const can1 = cap.totalCount > 0 && maxFit >= 1 && state.cash >= cost;
+      const can10 = cap.totalCount > 0 && maxFit >= 10 && state.cash >= cost * 10;
+      const can100 = cap.totalCount > 0 && maxFit >= 100 && state.cash >= cost * 100;
+      const canCust = cap.totalCount > 0 && maxFit >= customMachQty && state.cash >= cost * customMachQty;
       return `
         <div class="card stack-md" style="padding:15px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1059,20 +1137,24 @@
               <span class="upgrade-icon" style="width:38px;height:38px;color:var(--blue-400);">${U.icon(m.icon)}</span>
               <div>
                 <strong>${m.name}</strong>
-                <div class="text-muted" style="font-size:12px;">+${(m.speedPerMin * (10 / 24)).toFixed(1)} cloth/hr · Size: ${m.size} unit${m.size > 1 ? 's' : ''}</div>
+                <div class="text-muted" style="font-size:12px;">+${(m.speedPerMin * (10 / 24)).toFixed(1)} cloth/hr · Size: ${m.size}u · ${U.formatMoney(cost)}/each</div>
               </div>
             </div>
             <span class="tag tag-blue tabular">Owned: ${owned}</span>
           </div>
-          <button type="button" class="btn btn-primary btn-block" data-buy-machine="${id}" ${can ? '' : 'disabled'}>
-            ${!r.space ? 'Rent/Buy Space First' : !fits ? `Need ${m.size} free units` : `Buy · ${U.formatMoney(cost)}`}
-          </button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" data-buy-machine="${id}:1" ${can1 ? '' : 'disabled'}>+1 (${U.formatMoney(cost)})</button>
+            <button type="button" class="btn btn-sm btn-primary" data-buy-machine="${id}:10" ${can10 ? '' : 'disabled'}>+10 (${U.formatMoney(cost * 10)})</button>
+            <button type="button" class="btn btn-sm btn-primary" data-buy-machine="${id}:100" ${can100 ? '' : 'disabled'}>+100 (${U.formatMoney(cost * 100)})</button>
+            <button type="button" class="btn btn-sm btn-primary" data-buy-machine="${id}:${customMachQty}" ${canCust ? '' : 'disabled'}>+${customMachQty} (${U.formatMoney(cost * customMachQty)})</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-mach-custom="${id}">Custom</button>
+          </div>
         </div>
       `;
     }).join('');
     return `
       <div class="stack-md">
-        <div class="tag tag-muted tabular" style="align-self:flex-start;">Space Used: ${usedUnits} / ${maxUnits} units</div>
+        <div class="tag tag-muted tabular" style="align-self:flex-start;">Space Used: ${usedUnits} / ${maxUnits} units (${freeUnits} free)</div>
         <div class="grid-3">${cards}</div>
       </div>
     `;
@@ -1111,12 +1193,16 @@
           `;
         }).join('');
 
+    const freeTailorCount = f.tailors.filter((t) => !t.training && !t.assignedMachineId).length;
     return `
       <div class="stack-md">
         <div class="card stack-md" style="padding:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong style="font-size:14px;">Hire Trained Tailor</strong>
-            <span class="tag tag-muted tabular">${f.tailors.length}/${maxT} · Total ${U.formatMoney(totalSalary)}/day</span>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="tag tag-muted tabular">${f.tailors.length}/${maxT} · Total ${U.formatMoney(totalSalary)}/day</span>
+              ${freeTailorCount > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-unhire-free-btn">Unhire All Free (${freeTailorCount})</button>` : ''}
+            </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <select class="select" id="fac-hire-level" style="flex:1;min-width:190px;">${lvOptions}</select>
@@ -1234,22 +1320,28 @@
     }
   }
 
-  function bulkHireAndFill(app) {
+  function bulkHireAndFill(app, level) {
     const f = ensureFactory(app.state);
     const cap = getTotalSpaceCapacity(f);
+    const def = getTailorLevelDef(level || selectedHireLevel || 1);
     const emptySlots = f.machineSlots
       .filter((s) => !s.assignedTailorId && !s.broken && !s.needsRenew)
       .sort((a, b) => ((MACHINES[b.type] && MACHINES[b.type].speedPerMin) || 0) - ((MACHINES[a.type] && MACHINES[a.type].speedPerMin) || 0));
     let hired = 0;
     for (let i = 0; i < emptySlots.length; i++) {
       if (f.tailors.length >= cap.maxTailors) break;
+      if (def.hireFee > 0 && app.state.cash < def.hireFee) break;
+      if (def.hireFee > 0) {
+        app.state.cash = Math.round(app.state.cash - def.hireFee);
+        f.totalExpenses = Math.round((f.totalExpenses || 0) + def.hireFee);
+      }
       const name = TAILOR_NAMES[f.tailors.length % TAILOR_NAMES.length] + (f.tailors.length >= TAILOR_NAMES.length ? ` ${f.tailors.length + 1}` : '');
       const t = {
         id: 't_' + Date.now().toString(36) + '_' + i + '_' + Math.random().toString(36).slice(2, 5),
         name,
-        level: 1,
-        speedLv: 1,
-        qualityLv: 1,
+        level: def.level,
+        speedLv: def.level,
+        qualityLv: def.level,
         assignedMachineId: emptySlots[i].id,
         training: null
       };
@@ -1410,6 +1502,9 @@
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn btn-sm btn-primary" id="fac-bulk-assign" ${idleTailors.length > 0 && emptySlots.length > 0 ? '' : 'disabled'}>Auto-Assign Free</button>
+            <select class="select" id="fac-fill-level" style="padding:5px 8px;font-size:12px;max-width:130px;">
+              ${TAILOR_LEVELS.map((d) => `<option value="${d.level}" ${d.level === selectedHireLevel ? 'selected' : ''}>Lv ${d.level} (${U.formatMoney(d.hireFee)})</option>`).join('')}
+            </select>
             <button type="button" class="btn btn-sm btn-primary" id="fac-bulk-hirefill" ${emptySlots.length > 0 ? '' : 'disabled'}>Hire &amp; Fill Empty</button>
             <button type="button" class="btn btn-sm btn-secondary" id="fac-bulk-remove" ${r.workingSlots > 0 ? '' : 'disabled'}>Remove All</button>
             ${brokenSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="fac-bulk-repair">Repair All (${U.formatMoney(repairTotal)})</button>` : ''}
@@ -1537,7 +1632,7 @@
       render(app);
     });
     const bulkHireFill = document.getElementById('fac-bulk-hirefill');
-    if (bulkHireFill) bulkHireFill.addEventListener('click', () => bulkHireAndFill(app));
+    if (bulkHireFill) bulkHireFill.addEventListener('click', () => bulkHireAndFill(app, selectedHireLevel));
     const autoRep = document.getElementById('fac-auto-repair');
     if (autoRep) autoRep.addEventListener('change', (e) => { f.autoRepair = e.target.checked; S.saveState(app.state); });
     const autoRen = document.getElementById('fac-auto-renew');
@@ -1561,7 +1656,30 @@
         acquireSpace(app, Number(tier), mode);
       });
     });
-    container.querySelectorAll('[data-buy-machine]').forEach((b) => b.addEventListener('click', () => buyMachine(app, b.getAttribute('data-buy-machine'))));
+    container.querySelectorAll('[data-buy-machine]').forEach((b) => b.addEventListener('click', () => {
+      const [id, q] = b.getAttribute('data-buy-machine').split(':');
+      buyMachine(app, id, Number(q) || 1);
+    }));
+    container.querySelectorAll('[data-mach-custom]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-mach-custom');
+        const m = MACHINES[id];
+        if (!m) return;
+        const cap = getTotalSpaceCapacity(f);
+        const freeUnits = Math.max(0, cap.maxUnits - getUsedSpaceUnits(f));
+        const unitCost = getMachineCost(id);
+        const maxQty = Math.min(Math.floor(freeUnits / m.size), Math.floor(app.state.cash / unitCost));
+        openLiveQtyModal(`Buy ${m.name}`, unitCost, maxQty, f.customMachQty || 10, (qty) => {
+          f.customMachQty = qty;
+          S.saveState(app.state);
+          buyMachine(app, id, qty);
+        });
+      });
+    });
+    const unhireFreeBtn = document.getElementById('fac-unhire-free-btn');
+    if (unhireFreeBtn) unhireFreeBtn.addEventListener('click', () => bulkUnhireFree(app));
+    const fillLvSel = document.getElementById('fac-fill-level');
+    if (fillLvSel) fillLvSel.addEventListener('change', (e) => { selectedHireLevel = Number(e.target.value) || 1; });
     const hireLvSel = document.getElementById('fac-hire-level');
     if (hireLvSel) hireLvSel.addEventListener('change', (e) => {
       selectedHireLevel = Number(e.target.value) || 1;
@@ -1594,13 +1712,15 @@
     });
     container.querySelectorAll('[data-set-custom-qty]').forEach((b) => {
       b.addEventListener('click', () => {
-        const input = window.prompt('Set custom material buy quantity:', String(f.customMatQty || 250));
-        const qty = Math.floor(Number(input));
-        if (Number.isFinite(qty) && qty > 0) {
+        const mid = b.getAttribute('data-set-custom-qty');
+        const m = MATERIALS[mid];
+        if (!m) return;
+        const maxAfford = Math.floor(app.state.cash / m.buyCost);
+        openLiveQtyModal(`Custom ${m.name}`, m.buyCost, maxAfford, f.customMatQty || 250, (qty) => {
           f.customMatQty = qty;
           S.saveState(app.state);
-          render(app);
-        }
+          buyMaterial(app, mid, qty);
+        });
       });
     });
     container.querySelectorAll('[data-use-mat]').forEach((b) => {
