@@ -366,8 +366,10 @@
 
     const avgQualityMult = workingSlots > 0 ? qualitySum / workingSlots : 1;
     const unitsPerMin = isRunning ? unitsPerMinRaw : 0;
+    const unitsPerHour = unitsPerMin * (10 / 24); // 1 game hour = 10 real min / 24 = 25 real sec
     const unitSellPrice = Math.max(1, Math.round(mat.sellValue * avgQualityMult));
     const incomePerMin = Math.round(unitsPerMin * unitSellPrice);
+    const incomePerHour = Math.round(unitsPerHour * unitSellPrice);
 
     return {
       space,
@@ -382,8 +384,10 @@
       checks,
       isRunning,
       unitsPerMin,
+      unitsPerHour,
       unitSellPrice,
       incomePerMin,
+      incomePerHour,
       avgQualityMult
     };
   }
@@ -771,7 +775,7 @@
           ${powerBanner}
 
           <div class="product-stats-row" style="margin-bottom:12px;">
-            <div><div class="pstat-label">Output</div><div class="pstat-val tabular text-green">${r.unitsPerMin.toFixed(1)}/m</div></div>
+            <div><div class="pstat-label">Output</div><div class="pstat-val tabular text-green">${r.unitsPerHour.toFixed(1)}/hr</div></div>
             <div><div class="pstat-label">Active Slots</div><div class="pstat-val tabular">${r.workingSlots}/${r.totalMachines}</div></div>
             <div><div class="pstat-label">Power/Mo</div><div class="pstat-val tabular text-amber">${U.formatMoney(r.dailyElectricity)}</div></div>
           </div>
@@ -884,7 +888,7 @@
               <span class="upgrade-icon" style="width:38px;height:38px;color:var(--blue-400);">${U.icon(m.icon)}</span>
               <div>
                 <strong>${m.name}</strong>
-                <div class="text-muted" style="font-size:12px;">+${m.speedPerMin} cloth/min · Size: ${m.size} unit${m.size > 1 ? 's' : ''}</div>
+                <div class="text-muted" style="font-size:12px;">+${(m.speedPerMin * (10 / 24)).toFixed(1)} cloth/hr · Size: ${m.size} unit${m.size > 1 ? 's' : ''}</div>
               </div>
             </div>
             <span class="tag tag-blue tabular">Owned: ${owned}</span>
@@ -1020,7 +1024,7 @@
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <div>
                   <strong>${mDef ? mDef.name : slot.type}</strong>
-                  <div class="text-muted" style="font-size:12px;">Base output: ${mDef ? mDef.speedPerMin : 0} cloth/min · Wear: ${slot.workingDays || 0}/100d</div>
+                  <div class="text-muted" style="font-size:12px;">Base output: ${(mDef ? mDef.speedPerMin * (10 / 24) : 0).toFixed(1)} cloth/hr · Wear: ${slot.workingDays || 0}/100d</div>
                 </div>
                 ${statusTag}
               </div>
