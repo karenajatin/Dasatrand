@@ -972,11 +972,13 @@
                 </div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:speed" ${busy || t.speedLv >= MAX_SKILL_LEVEL || state.cash < spCost ? 'disabled' : ''} style="flex:1;">
-                  Speed Lv ${t.speedLv} → ${t.speedLv < MAX_SKILL_LEVEL ? `${U.formatMoney(spCost)} · ${formatTrainTime(spSec)}` : 'MAX'}
+                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:speed" ${busy || t.speedLv >= MAX_SKILL_LEVEL || state.cash < spCost ? 'disabled' : ''} style="flex:1;flex-direction:column;gap:2px;">
+                  <span>Speed Lv ${t.speedLv}</span>
+                  <span style="font-size:11px;opacity:0.8;">${t.speedLv < MAX_SKILL_LEVEL ? `${U.formatMoney(spCost)} · ${formatTrainTime(spSec)}` : 'MAX'}</span>
                 </button>
-                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:quality" ${busy || t.qualityLv >= MAX_SKILL_LEVEL || state.cash < qCost ? 'disabled' : ''} style="flex:1;">
-                  Quality Lv ${t.qualityLv} → ${t.qualityLv < MAX_SKILL_LEVEL ? `${U.formatMoney(qCost)} · ${formatTrainTime(qSec)}` : 'MAX'}
+                <button type="button" class="btn btn-sm btn-secondary" data-train="${t.id}:quality" ${busy || t.qualityLv >= MAX_SKILL_LEVEL || state.cash < qCost ? 'disabled' : ''} style="flex:1;flex-direction:column;gap:2px;">
+                  <span>Quality Lv ${t.qualityLv}</span>
+                  <span style="font-size:11px;opacity:0.8;">${t.qualityLv < MAX_SKILL_LEVEL ? `${U.formatMoney(qCost)} · ${formatTrainTime(qSec)}` : 'MAX'}</span>
                 </button>
               </div>
             </div>
@@ -1106,14 +1108,22 @@
     const f = ensureFactory(app.state);
     const r = getRates(f);
 
+    const topRowHtml = `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm ${activeTab === 'overview' ? 'btn-primary' : 'btn-secondary'}" data-ftab="overview" style="flex:1;border-color:${activeTab === 'overview' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
+          ${U.icon('layers')} Overview
+        </button>
+        <button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-ftab="floor" style="flex:1;border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
+          ${U.icon('settings')} Management
+        </button>
+      </div>
+    `;
     const tabs = [
-      { id: 'overview', label: 'Overview' },
       { id: 'space', label: 'Space' },
       { id: 'machines', label: 'Machines' },
       { id: 'tailors', label: 'Tailors' },
       { id: 'materials', label: 'Materials' }
     ].map((t) => `<button type="button" class="tab-btn ${activeTab === t.id ? 'active' : ''}" data-ftab="${t.id}">${t.label}</button>`).join('');
-    const mgmtBtnHtml = `<button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-ftab="floor" style="border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.55)'};white-space:nowrap;">${U.icon('settings')} Management</button>`;
 
     let body = '';
     if (activeTab === 'overview') body = renderOverview(f, r);
@@ -1140,10 +1150,8 @@
 
     container.innerHTML = `
       <div class="stack-md">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <div class="tabs" style="flex:1;min-width:200px;">${tabs}</div>
-          ${mgmtBtnHtml}
-        </div>
+        ${topRowHtml}
+        <div class="tabs">${tabs}</div>
         ${body}
         ${closeCardHtml}
       </div>

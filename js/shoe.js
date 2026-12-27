@@ -1173,11 +1173,13 @@
     return `
       <div class="stack-md">
         ${renderHeaderSummary(f, r)}
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <div class="filter-bar" style="flex:1;min-width:200px;">
-            ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
-          </div>
-          ${mgmtBtnHtml}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="floor" style="width:100%;border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
+            ${U.icon('settings')} Management
+          </button>
+        </div>
+        <div class="filter-bar">
+          ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
         </div>
         ${body}
         ${closeCardHtml}
