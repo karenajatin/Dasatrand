@@ -756,11 +756,15 @@
         if (changed) {
           this.checkMilestones(false);
           this.updateHud();
-          if (this.activeView === 'business' || this.activeView === 'dashboard') {
+          const activeEl = document.activeElement;
+          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && activeEl.closest('#view-business');
+          if ((this.activeView === 'business' && !interactingWithInput) || this.activeView === 'dashboard') {
             this.renderActiveView();
           }
         } else if ((hasTraining || shoeLive) && this.activeView === 'business') {
-          this.renderActiveView();
+          const activeEl = document.activeElement;
+          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && activeEl.closest('#view-business');
+          if (!interactingWithInput) this.renderActiveView();
         }
       }, 1000);
 
