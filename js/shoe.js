@@ -509,7 +509,7 @@
     const qualityMult = 1 + (solingLv - 1) * 0.05;
     const designMult = 1 + (designLv - 1) * 0.08;
     const rawSellPrice = Math.round(BASE_PAIR_SELL_PRICE * mat.sellMult * qualityMult * designMult);
-    const unitSellPrice = Math.max(1, Math.min(MAX_DAILY_INCOME, rawSellPrice));
+    const unitSellPrice = Math.max(1, rawSellPrice);
 
     const dailySalary = f.employees.reduce((sum, e) => sum + getEmployeeSalary(e), 0);
     const dailyElectricity = getDailyElectricityCost(f);
@@ -549,11 +549,7 @@
   }
 
   function earn(state, f, amount, title, detail) {
-    const amt = C.roundMoney(amount);
-    if (amt <= 0) return;
-    // Cap daily revenue cleanly at Tier 25 max daily income ($50,000)
-    const allowed = Math.max(0, MAX_DAILY_INCOME - (f.dailyRevenue || 0));
-    const finalAmt = Math.min(amt, allowed);
+    const finalAmt = C.roundMoney(amount);
     if (finalAmt <= 0) return;
     state.cash = C.roundMoney(state.cash + finalAmt);
     state.lifetimeEarnings = C.roundMoney(state.lifetimeEarnings + finalAmt);
