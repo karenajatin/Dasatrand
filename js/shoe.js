@@ -811,6 +811,56 @@
     app.onStateChanged();
   }
 
+  function sellMachineSlot(app, slotId) {
+    const f = ensureShoe(app.state);
+    const slot = f.machineSlots.find((s) => s.id === slotId);
+    if (!slot) return;
+    const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 0;
+    const pct = Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0)));
+    const refund = Math.round(base * pct / 100);
+    if (slot.assignedEmployeeId) {
+      const e = f.employees.find((x) => x.id === slot.assignedEmployeeId);
+      if (e) e.assignedMachineId = null;
+    }
+    f.machines[slot.type] = Math.max(0, (f.machines[slot.type] || 0) - 1);
+    f.machineSlots = f.machineSlots.filter((s) => s.id !== slotId);
+    app.state.cash = C.roundMoney(app.state.cash + refund);
+    app.state.lifetimeEarnings = C.roundMoney(app.state.lifetimeEarnings + refund);
+    S.addLedgerEntry(app.state, 'task', `Sold ${MACHINES[slot.type].name}`, `${pct}% value (${slot.workingDays || 0}d worn)`, refund);
+    U.playSound('success');
+    app.onStateChanged();
+  }
+
+  function sellSpaceCopy(app, tier) {
+    const f = ensureShoe(app.state);
+    const def = SPACE_TIERS[tier - 1];
+    if (!def || !f.spaces[tier] || (f.spaces[tier].buy || 0) <= 0) return;
+    const cap = getTotalSpaceCapacity(f);
+    const usedUnits = getUsedSpaceUnits(f);
+    if (cap.maxUnits - def.maxMachines < usedUnits || cap.maxEmployees - def.maxEmployees < f.employees.length) {
+      return;
+    }
+    const curDay = app.state.account ? C.getGameClock(app.state.account.createdAt).day : 1;
+    let lotIdx = -1;
+    if (Array.isArray(f.spaceLots)) {
+      lotIdx = f.spaceLots.findIndex((l) => l.tier === tier);
+    }
+    let refund = def.buyCost;
+    let daysOwned = 0;
+    if (lotIdx >= 0) {
+      const lot = f.spaceLots[lotIdx];
+      daysOwned = Math.max(0, curDay - (lot.boughtDay || curDay));
+      refund = Math.round((lot.buyCost || def.buyCost) * (100 + daysOwned) / 100);
+      f.spaceLots.splice(lotIdx, 1);
+    }
+    f.spaces[tier].buy = Math.max(0, (f.spaces[tier].buy || 0) - 1);
+    app.state.cash = C.roundMoney(app.state.cash + refund);
+    app.state.lifetimeEarnings = C.roundMoney(app.state.lifetimeEarnings + refund);
+    S.addLedgerEntry(app.state, 'task', `Sold ${def.name}`, `+${daysOwned}% (${daysOwned}d owned)`, refund);
+    U.playSound('success');
+    app.onStateChanged();
+  }
+
   function payElectricityBill(app) {
     const f = ensureShoe(app.state);
     const owed = Math.round(f.owedElec || 0);
@@ -924,14 +974,26 @@
     }).join('');
 
     const cap = getTotalSpaceCapacity(f);
+    const usedUnits = getUsedSpaceUnits(f);
+    const curDay = state.account ? C.getGameClock(state.account.createdAt).day : 1;
     const tiersHtml = SPACE_TIERS.map((t) => {
       const entry = (f.spaces && f.spaces[t.tier]) || { rent: 0, buy: 0 };
       const count = (entry.buy || 0) + (entry.rent || 0);
+      const bought = entry.buy || 0;
+      const canSell = bought > 0 && (cap.maxUnits - t.maxMachines >= usedUnits) && (cap.maxEmployees - t.maxEmployees >= f.employees.length);
+      let sellPrice = t.buyCost;
+      if (bought > 0 && Array.isArray(f.spaceLots)) {
+        const lot = f.spaceLots.find((l) => l.tier === t.tier);
+        if (lot) {
+          const daysOwned = Math.max(0, curDay - (lot.boughtDay || curDay));
+          sellPrice = Math.round((lot.buyCost || t.buyCost) * (100 + daysOwned) / 100);
+        }
+      }
       return `
         <div class="card" style="padding:12px;${count > 0 ? 'border-color:rgba(16,185,129,0.5);' : ''}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
             <strong style="font-size:13px;">T${t.tier} · ${t.name}</strong>
-            ${count > 0 ? `<span class="tag tag-green tabular">Owned ${entry.buy || 0} · Rented ${entry.rent || 0}</span>` : ''}
+            ${count > 0 ? `<span class="tag tag-green tabular">Owned ${bought} · Rented ${entry.rent || 0}</span>` : ''}
           </div>
           <div class="text-muted" style="font-size:12px;margin-bottom:8px;">Capacity: ${t.maxMachines} machine units · ${t.maxEmployees} staff</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -941,6 +1003,7 @@
             <button type="button" class="btn btn-sm btn-primary" data-shoe-space="${t.tier}:buy" ${state.cash < t.buyCost ? 'disabled' : ''} style="flex:1;">
               Buy +1 · ${U.formatMoney(t.buyCost)}
             </button>
+            ${bought > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-sell-space="${t.tier}" ${canSell ? '' : 'disabled'}>Sell 1 · ${U.formatMoney(sellPrice)}</button>` : ''}
           </div>
         </div>
       `;
@@ -997,6 +1060,7 @@
       const m = MATERIALS[id];
       const stock = f.materials[id] || 0;
       const active = f.activeMaterial === id;
+      const customQty = Math.max(1, Math.floor(Number(f.customMatQty) || 250));
       return `
         <div class="card stack-md" style="padding:14px;${active ? 'border-color:' + m.accent + ';' : ''}">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1010,7 +1074,8 @@
             <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:10" ${state.cash < m.buyCost * 10 ? 'disabled' : ''}>+10</button>
             <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:100" ${state.cash < m.buyCost * 100 ? 'disabled' : ''}>+100</button>
             <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-buy="${id}:1000" ${state.cash < m.buyCost * 1000 ? 'disabled' : ''}>+1000</button>
-            <button type="button" class="btn btn-sm btn-secondary" data-shoe-mat-custom="${id}">Custom</button>
+            <button type="button" class="btn btn-sm btn-primary" data-shoe-mat-buy="${id}:${customQty}" ${state.cash < m.buyCost * customQty ? 'disabled' : ''}>+${customQty}</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-shoe-set-custom="${id}">Set</button>
             ${!active ? `<button type="button" class="btn btn-sm btn-primary" data-shoe-mat-use="${id}">Use</button>` : `<span class="tag tag-green">Active</span>`}
           </div>
         </div>
@@ -1123,7 +1188,12 @@
                   ? `Staff: ${U.escapeHtml(assigned.name)} (Cut ${assigned.skills.cutting} · Stitch ${assigned.skills.stitching} · Sole ${assigned.skills.soling} · Design ${assigned.skills.design})`
                   : 'Empty slot · Assign staff to run this stage'}
               </div>
-              ${actionHtml}
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                ${actionHtml}
+                <button type="button" class="btn btn-sm btn-danger" data-shoe-sell-slot="${slot.id}" style="margin-left:auto;">
+                  Sell · ${U.formatMoney(Math.round(mBase * Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100))}
+                </button>
+              </div>
             </div>
           `;
         }).join('');
@@ -1183,13 +1253,15 @@
     return `
       <div class="stack-md">
         ${renderHeaderSummary(f, r)}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="floor" style="width:100%;border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
-            ${U.icon('settings')} Management
-          </button>
-        </div>
-        <div class="filter-bar">
-          ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
+        <div class="biz-sticky-nav">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm ${activeTab === 'floor' ? 'btn-primary' : 'btn-secondary'}" data-shoe-tab="floor" style="width:100%;border-color:${activeTab === 'floor' ? 'rgba(110,231,183,0.6)' : 'rgba(56,189,248,0.45)'};">
+              ${U.icon('settings')} Management
+            </button>
+          </div>
+          <div class="filter-bar">
+            ${tabs.map((t) => `<button type="button" class="filter-pill ${activeTab === t.id ? 'active' : ''}" data-shoe-tab="${t.id}">${t.label}</button>`).join('')}
+          </div>
         </div>
         ${body}
         ${closeCardHtml}
@@ -1272,15 +1344,22 @@
         buyMaterial(app, id, Number(qty));
       });
     });
-    container.querySelectorAll('[data-shoe-mat-custom]').forEach((b) => {
+    container.querySelectorAll('[data-shoe-sell-slot]').forEach((b) => {
+      b.addEventListener('click', () => sellMachineSlot(app, b.getAttribute('data-shoe-sell-slot')));
+    });
+    container.querySelectorAll('[data-shoe-sell-space]').forEach((b) => {
+      b.addEventListener('click', () => sellSpaceCopy(app, Number(b.getAttribute('data-shoe-sell-space'))));
+    });
+    container.querySelectorAll('[data-shoe-set-custom]').forEach((b) => {
       b.addEventListener('click', () => {
-        const id = b.getAttribute('data-shoe-mat-custom');
-        const m = MATERIALS[id];
-        if (!m) return;
-        const maxAfford = Math.floor(app.state.cash / m.buyCost);
-        const input = window.prompt(`Buy ${m.name} (${U.formatMoney(m.buyCost)} each, max ${maxAfford}):`, String(Math.min(100, maxAfford)));
+        const f = ensureShoe(app.state);
+        const input = window.prompt('Set custom material buy quantity:', String(f.customMatQty || 250));
         const qty = Math.floor(Number(input));
-        if (Number.isFinite(qty) && qty > 0) buyMaterial(app, id, qty);
+        if (Number.isFinite(qty) && qty > 0) {
+          f.customMatQty = qty;
+          S.saveState(app.state);
+          app.renderActiveView();
+        }
       });
     });
     container.querySelectorAll('[data-shoe-mat-use]').forEach((b) => {
