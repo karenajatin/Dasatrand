@@ -163,26 +163,26 @@
         f.machineSlots = f.machineSlots.filter((s) => !extraIds.has(s.id));
       }
     });
-    const validSlots = new Set(f.machineSlots.map((s) => s.id));
-    const validEmps = new Set(f.employees.map((e) => e.id));
+    // O(N) pointer validation using Maps
+    const slotById = new Map();
+    const empById = new Map();
+    f.employees.forEach((e) => empById.set(e.id, e));
     f.machineSlots.forEach((s, idx) => {
       s.num = idx + 1;
+      slotById.set(s.id, s);
       if (!Number.isFinite(Number(s.workingDays))) s.workingDays = 0;
       if (s.needsRenew === undefined) s.needsRenew = false;
       if (s.broken === undefined) s.broken = false;
       if (!Number.isFinite(Number(s.repairCost))) s.repairCost = 0;
       if (!Number.isFinite(Number(s.lastWearDay))) s.lastWearDay = 1;
-      if (s.assignedEmployeeId && !validEmps.has(s.assignedEmployeeId)) {
+      if (s.assignedEmployeeId && !empById.has(s.assignedEmployeeId)) {
         s.assignedEmployeeId = null;
       }
     });
     f.employees.forEach((e) => {
       if (e.assignedMachineId === undefined) e.assignedMachineId = null;
-      if (e.assignedMachineId && !validSlots.has(e.assignedMachineId)) {
-        e.assignedMachineId = null;
-      }
       if (e.assignedMachineId) {
-        const slot = f.machineSlots.find((s) => s.id === e.assignedMachineId);
+        const slot = slotById.get(e.assignedMachineId);
         if (!slot || slot.assignedEmployeeId !== e.id) {
           e.assignedMachineId = null;
         }
@@ -410,13 +410,15 @@
     const wireInfo = getInfraUpgradeInfo(f, 'wiring');
     const powerActive = elecInfo.covered && f.powerOn !== false && !f.sealed;
 
-    // Count actively staffed (assigned & NOT training) slots per stage
+    // Count actively staffed (assigned & NOT training) slots per stage (O(N))
+    const empById = new Map();
+    f.employees.forEach((e) => empById.set(e.id, e));
     const activeByStage = { cutting: 0, stitching: 0, soling: 0, finishing: 0 };
     const workingEmps = [];
     let workingSlots = 0;
     (f.machineSlots || []).forEach((slot) => {
       if (!slot.assignedEmployeeId || slot.broken || slot.needsRenew) return;
-      const emp = f.employees.find((e) => e.id === slot.assignedEmployeeId);
+      const emp = empById.get(slot.assignedEmployeeId);
       if (!emp || emp.training) return;
       activeByStage[slot.type] = (activeByStage[slot.type] || 0) + 1;
       workingSlots += 1;
@@ -604,10 +606,12 @@
       }
     }
 
-    // 4. 4-Stage Production Loop + Daily Machine Wear (ONLY while machine is actively running; idle machines never break!)
+    // 4. 4-Stage Production Loop + Daily Machine Wear (ONLY while machine is actively running; O(N) using Map)
     if (app.state.account) {
+      const wearEmpById = new Map();
+      f.employees.forEach((e) => wearEmpById.set(e.id, e));
       f.machineSlots.forEach((slot) => {
-        const e = slot.assignedEmployeeId ? f.employees.find((x) => x.id === slot.assignedEmployeeId) : null;
+        const e = slot.assignedEmployeeId ? wearEmpById.get(slot.assignedEmployeeId) : null;
         const slotRunning = Boolean(r && r.isRunning && e && !e.training && !slot.broken && !slot.needsRenew);
         if (!slotRunning) {
           slot.lastWearDay = clock.day;
@@ -1399,13 +1403,18 @@
       { id: 'renew', label: `Renew (${renewSlots.length})` }
     ].map((p) => `<button type="button" class="filter-pill ${floorFilter === p.id ? 'active' : ''}" data-shoe-floor-filter="${p.id}">${p.label}</button>`).join('');
 
+    const empById = new Map();
+    f.employees.forEach((e) => empById.set(e.id, e));
+    const idleSample = idleStaff.slice(0, 40);
+    const idleSelectOptionsHtml = idleSample.map((e) => `<option value="${e.id}">${U.escapeHtml(e.name)} (C${e.skills.cutting} S${e.skills.stitching} So${e.skills.soling} D${e.skills.design})</option>`).join('');
     const idleHtml = idleStaff.length === 0
       ? `<span class="text-muted" style="font-size:12px;">All available staff are assigned.</span>`
-      : idleStaff.map((e) => `<span class="tag tag-amber">${U.escapeHtml(e.name)} (Idle)</span>`).join('');
+      : idleSample.map((e) => `<span class="tag tag-amber">${U.escapeHtml(e.name)} (Idle)</span>`).join('')
+        + (idleStaff.length > idleSample.length ? ` <span class="tag tag-muted">+${idleStaff.length - idleSample.length} more</span>` : '');
 
     const tableRows = visibleSlots.map((slot) => {
       const mDef = MACHINES[slot.type];
-      const assigned = slot.assignedEmployeeId ? f.employees.find((e) => e.id === slot.assignedEmployeeId) : null;
+      const assigned = slot.assignedEmployeeId ? empById.get(slot.assignedEmployeeId) : null;
       const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && (f.materials[r.mat.id] || 0) >= 1);
       const mBase = (mDef && mDef.baseCost) || 2000;
       const renewCost = Math.round(mBase * 0.5);
@@ -1429,7 +1438,7 @@
         : idleStaff.length > 0
           ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">
               <select class="select" data-shoe-assign-sel="${slot.id}" style="min-width:140px;padding:4px 6px;font-size:11px;">
-                ${idleStaff.map((e) => `<option value="${e.id}">${U.escapeHtml(e.name)} (C${e.skills.cutting} S${e.skills.stitching} So${e.skills.soling} D${e.skills.design})</option>`).join('')}
+                ${idleSelectOptionsHtml}
               </select>
               <button type="button" class="btn btn-sm btn-primary" data-shoe-assign="${slot.id}" style="padding:4px 8px;font-size:11px;">Assign</button>
             </div>`

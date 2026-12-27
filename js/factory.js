@@ -81,6 +81,7 @@
   let floorFilter = 'all'; // 'all' | 'active' | 'empty' | 'broken' | 'renew'
   let floorTypeFilter = 'all'; // 'all' | 'stitcher' | 'auto_sew' | 'loom'
   let floorShowLimit = 25; // Pagination cap for smooth 1000+ machine rendering
+  let tailorsShowLimit = 40; // Pagination cap for smooth 1000+ tailor rendering
 
   const ELEC_BASE_COST = 100; // Base $100/month + per-machine electricity (no per-tailor fee, no factory seal)
 
@@ -146,29 +147,27 @@
         f.machineSlots = f.machineSlots.filter((s) => !extraIds.has(s.id));
       }
     });
-    // Renumber cleanly and fix dangling tailor/slot pointers
-    const validSlotIds = new Set(f.machineSlots.map((s) => s.id));
-    const validTailorIds = new Set(f.tailors.map((t) => t.id));
+    // Renumber cleanly and fix dangling tailor/slot pointers (O(N) using Maps)
+    const slotById = new Map();
+    const tailorById = new Map();
+    f.tailors.forEach((t) => tailorById.set(t.id, t));
     // Ensure slot wear / breakdown fields exist
     f.machineSlots.forEach((s, idx) => {
       s.num = idx + 1;
+      slotById.set(s.id, s);
       if (!Number.isFinite(Number(s.workingDays))) s.workingDays = 0;
       if (s.needsRenew === undefined) s.needsRenew = false;
       if (s.broken === undefined) s.broken = false;
       if (!Number.isFinite(Number(s.repairCost))) s.repairCost = 0;
       if (!Number.isFinite(Number(s.lastWearDay))) s.lastWearDay = 1;
-      if (s.assignedTailorId && !validTailorIds.has(s.assignedTailorId)) {
+      if (s.assignedTailorId && !tailorById.has(s.assignedTailorId)) {
         s.assignedTailorId = null;
       }
     });
     f.tailors.forEach((t) => {
       if (t.assignedMachineId === undefined) t.assignedMachineId = null;
-      if (t.assignedMachineId && !validSlotIds.has(t.assignedMachineId)) {
-        t.assignedMachineId = null;
-      }
-      // Keep slot -> tailor link strictly consistent
       if (t.assignedMachineId) {
-        const slot = f.machineSlots.find((s) => s.id === t.assignedMachineId);
+        const slot = slotById.get(t.assignedMachineId);
         if (!slot || slot.assignedTailorId !== t.id) {
           t.assignedMachineId = null;
         }
@@ -411,13 +410,15 @@
     const powerActive = elecInfo.covered && f.powerOn !== false && !f.sealed;
     const dailyElectricity = getDailyElectricityCost(f);
 
-    // Production ONLY runs on working, non-broken, non-expired machine slots with an assigned tailor who is NOT training
+    // Production ONLY runs on working, non-broken, non-expired machine slots with an assigned tailor who is NOT training (O(N))
+    const tailorById = new Map();
+    f.tailors.forEach((t) => tailorById.set(t.id, t));
     let workingSlots = 0;
     let unitsPerMinRaw = 0;
     let qualitySum = 0;
     (f.machineSlots || []).forEach((slot) => {
       if (!slot.assignedTailorId || slot.broken || slot.needsRenew) return;
-      const tailor = f.tailors.find((t) => t.id === slot.assignedTailorId);
+      const tailor = tailorById.get(slot.assignedTailorId);
       if (!tailor || tailor.training) return;
       const mDef = MACHINES[slot.type];
       if (!mDef) return;
@@ -553,11 +554,13 @@
       }
     }
 
-    // 3b. Daily machine wear & breakdown (ONLY while machine is actively running; idle machines never break or wear!)
+    // 3b. Daily machine wear & breakdown (ONLY while machine is actively running; O(N) using Map)
     if (state.account) {
       const clock = C.getGameClock(state.account.createdAt);
+      const wearTailorById = new Map();
+      f.tailors.forEach((t) => wearTailorById.set(t.id, t));
       f.machineSlots.forEach((slot) => {
-        const t = slot.assignedTailorId ? f.tailors.find((x) => x.id === slot.assignedTailorId) : null;
+        const t = slot.assignedTailorId ? wearTailorById.get(slot.assignedTailorId) : null;
         const slotRunning = Boolean(r && r.isRunning && t && !t.training && !slot.broken && !slot.needsRenew);
         if (!slotRunning) {
           // Keep lastWearDay synced while stopped so idle days NEVER accumulate wear or breakdown chance
@@ -1198,9 +1201,10 @@
       return `<option value="${d.level}" ${d.level === selDef.level ? 'selected' : ''}>Lv ${d.level} · ${d.speedPct}% Spd · ${d.qualityMult.toFixed(2)}× Qual · ${U.formatMoney(d.salary)}/day ${d.hireFee > 0 ? `(Fee ${U.formatMoney(d.hireFee)})` : '(Free)'}${ok ? '' : ` [Need T${d.unlockTier}]`}</option>`;
     }).join('');
 
+    const visibleTailors = f.tailors.slice(0, tailorsShowLimit);
     const listHtml = f.tailors.length === 0
       ? `<div class="card empty-state">No tailors hired yet.</div>`
-      : f.tailors.map((t) => {
+      : visibleTailors.map((t) => {
           const def = getTailorLevelDef(t.level || t.speedLv || 1);
           return `
             <div class="card stack-md" style="padding:14px;">
@@ -1237,6 +1241,7 @@
           </div>
         </div>
         <div class="grid-2">${listHtml}</div>
+        ${f.tailors.length > visibleTailors.length ? `<button type="button" class="btn btn-secondary btn-block" id="fac-tailors-more">Show More (${f.tailors.length - visibleTailors.length} remaining)</button>` : ''}
       </div>
     `;
   }
@@ -1415,13 +1420,18 @@
       { id: 'loom', label: 'Loom' }
     ].map((p) => `<button type="button" class="filter-pill ${floorTypeFilter === p.id ? 'active' : ''}" data-floor-type="${p.id}">${p.label}</button>`).join('');
 
+    const tailorById = new Map();
+    f.tailors.forEach((t) => tailorById.set(t.id, t));
+    const idleSample = idleTailors.slice(0, 40);
+    const idleSelectOptionsHtml = idleSample.map((t) => `<option value="${t.id}">${U.escapeHtml(t.name)} (Spd ${t.speedLv}, Qly ${t.qualityLv})</option>`).join('');
     const idleHtml = idleTailors.length === 0
       ? `<span class="text-muted" style="font-size:12px;">All available tailors are assigned.</span>`
-      : idleTailors.map((t) => `<span class="tag tag-amber">${U.escapeHtml(t.name)} (Idle)</span>`).join('');
+      : idleSample.map((t) => `<span class="tag tag-amber">${U.escapeHtml(t.name)} (Idle)</span>`).join('')
+        + (idleTailors.length > idleSample.length ? ` <span class="tag tag-muted">+${idleTailors.length - idleSample.length} more</span>` : '');
 
     const tableRows = visibleSlots.map((slot) => {
       const mDef = MACHINES[slot.type];
-      const assigned = slot.assignedTailorId ? f.tailors.find((t) => t.id === slot.assignedTailorId) : null;
+      const assigned = slot.assignedTailorId ? tailorById.get(slot.assignedTailorId) : null;
       const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && r.matStock > 0);
       const mBase = (mDef && mDef.baseCost) || 100;
       const renewCost = Math.round(mBase * 0.2);
@@ -1445,7 +1455,7 @@
         : idleTailors.length > 0
           ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">
               <select class="select" data-assign-select="${slot.id}" style="min-width:135px;padding:4px 6px;font-size:11px;">
-                ${idleTailors.map((t) => `<option value="${t.id}">${U.escapeHtml(t.name)} (Spd ${t.speedLv}, Qly ${t.qualityLv})</option>`).join('')}
+                ${idleSelectOptionsHtml}
               </select>
               <button type="button" class="btn btn-sm btn-primary" data-assign-slot="${slot.id}" style="padding:4px 8px;font-size:11px;">Assign</button>
             </div>`
@@ -1643,6 +1653,8 @@
     if (bulkRenew) bulkRenew.addEventListener('click', () => bulkRenewAll(app));
     const floorMore = document.getElementById('fac-floor-more');
     if (floorMore) floorMore.addEventListener('click', () => { floorShowLimit += 25; render(app); });
+    const tailorsMore = document.getElementById('fac-tailors-more');
+    if (tailorsMore) tailorsMore.addEventListener('click', () => { tailorsShowLimit += 40; render(app); });
     container.querySelectorAll('[data-buy-infra]').forEach((b) => b.addEventListener('click', () => buyInfra(app, b.getAttribute('data-buy-infra'))));
     container.querySelectorAll('[data-space]').forEach((b) => {
       b.addEventListener('click', () => {
