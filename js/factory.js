@@ -51,14 +51,49 @@
   const MACHINE_ORDER = ['stitcher', 'auto_sew', 'loom'];
   const ELEC_BILL_DAYS = 30; // Monthly electricity rate basis (charged 1/30 daily while working)
 
-  // 4 raw material tiers (selling prices doubled for strong, rewarding profit)
-  const MATERIALS = {
-    cotton: { id: 'cotton', name: 'Basic Cotton', buyCost: 4, sellValue: 14, unlockTier: 1, unlockCost: 0, qualityLabel: 'Standard', accent: '#94a3b8' },
-    combed: { id: 'combed', name: 'Combed Cotton', buyCost: 9, sellValue: 28, unlockTier: 4, unlockCost: 3000, qualityLabel: 'Fine', accent: '#38bdf8' },
-    silk: { id: 'silk', name: 'Silk Blend', buyCost: 20, sellValue: 56, unlockTier: 9, unlockCost: 60000, qualityLabel: 'Premium', accent: '#a78bfa' },
-    royal: { id: 'royal', name: 'Royal Fabric', buyCost: 45, sellValue: 116, unlockTier: 14, unlockCost: 1000000, qualityLabel: 'Luxury', accent: '#fbbf24' }
+  // 5 Fabric Types x 4 Quality Grades = 20 materials (exact PDF deep-detailing plan)
+  const FABRIC_TYPES = {
+    cotton: { id: 'cotton', name: 'Cotton', unlockTier: 1, baseBuy: 8, baseSell: 11, baseTimeSec: 15, accent: '#94a3b8' },
+    denim: { id: 'denim', name: 'Denim', unlockTier: 2, baseBuy: 18, baseSell: 25, baseTimeSec: 35, accent: '#38bdf8' },
+    linen: { id: 'linen', name: 'Linen', unlockTier: 4, baseBuy: 30, baseSell: 42, baseTimeSec: 25, accent: '#34d399' },
+    wool: { id: 'wool', name: 'Wool', unlockTier: 7, baseBuy: 55, baseSell: 78, baseTimeSec: 50, accent: '#a78bfa' },
+    silk: { id: 'silk', name: 'Silk', unlockTier: 12, baseBuy: 120, baseSell: 170, baseTimeSec: 70, accent: '#fbbf24' }
   };
-  const MATERIAL_ORDER = ['cotton', 'combed', 'silk', 'royal'];
+  const FABRIC_TYPE_ORDER = ['cotton', 'denim', 'linen', 'wool', 'silk'];
+  const FABRIC_GRADES = {
+    weak: { id: 'weak', name: 'Weak', buyMult: 1.0, sellMult: 1.0, timeMult: 1.0 },
+    average: { id: 'average', name: 'Average', buyMult: 1.8, sellMult: 2.3, timeMult: 1.1 },
+    best: { id: 'best', name: 'Best', buyMult: 3.2, sellMult: 4.8, timeMult: 1.25 },
+    royal: { id: 'royal', name: 'Royal', buyMult: 6.0, sellMult: 10.0, timeMult: 1.45 }
+  };
+  const FABRIC_GRADE_ORDER = ['weak', 'average', 'best', 'royal'];
+
+  const MATERIALS = {};
+  const MATERIAL_ORDER = [];
+  FABRIC_TYPE_ORDER.forEach((tId) => {
+    const t = FABRIC_TYPES[tId];
+    FABRIC_GRADE_ORDER.forEach((gId) => {
+      const g = FABRIC_GRADES[gId];
+      const id = `${tId}_${gId}`;
+      MATERIALS[id] = {
+        id,
+        typeId: tId,
+        gradeId: gId,
+        typeName: t.name,
+        gradeName: g.name,
+        name: `${t.name} · ${g.name}`,
+        buyCost: Math.round(t.baseBuy * g.buyMult + 1e-9),
+        sellValue: Math.round(t.baseSell * g.sellMult + 1e-9),
+        processTimeSec: Math.round(t.baseTimeSec * g.timeMult * 10) / 10,
+        unlockTier: t.unlockTier,
+        unlockCost: 0,
+        qualityLabel: `${g.name} · ${Math.round(t.baseTimeSec * g.timeMult)}s`,
+        accent: t.accent
+      };
+      MATERIAL_ORDER.push(id);
+    });
+  });
+  let selectedMatType = 'cotton';
 
   const TAILOR_NAMES = [
     'Aarav', 'Priya', 'Rohan', 'Meera', 'Kabir', 'Neha', 'Vikram', 'Ananya',
@@ -104,8 +139,8 @@
       machines: { stitcher: 0, auto_sew: 0, loom: 0 },
       machineSlots: [],       // [{ id, type, assignedTailorId }]
       tailors: [],            // [{ id, name, speedLv, qualityLv, assignedMachineId, training }]
-      materials: { cotton: 0, combed: 0, silk: 0, royal: 0 },
-      activeMaterial: 'cotton',
+      materials: MATERIAL_ORDER.reduce((acc, id) => { acc[id] = 0; return acc; }, {}),
+      activeMaterial: 'cotton_weak',
       clothStock: 0,
       clothValue: 0,
       autoSell: true,
@@ -182,8 +217,21 @@
     const f = state.factory;
     if (!f.machines) f.machines = { stitcher: 0, auto_sew: 0, loom: 0 };
     if (!Array.isArray(f.tailors)) f.tailors = [];
-    if (!f.materials) f.materials = { cotton: 0, combed: 0, silk: 0, royal: 0 };
-    if (!MATERIALS[f.activeMaterial]) f.activeMaterial = 'cotton';
+    if (!f.materials || typeof f.materials !== 'object') f.materials = {};
+    // Migrate legacy 4-tier material keys cleanly into Type x Grade keys
+    const legacyMap = { cotton: 'cotton_weak', combed: 'cotton_best', silk: 'silk_weak', royal: 'silk_royal' };
+    Object.keys(legacyMap).forEach((oldKey) => {
+      if (f.materials[oldKey] > 0) {
+        const newKey = legacyMap[oldKey];
+        f.materials[newKey] = (f.materials[newKey] || 0) + f.materials[oldKey];
+        delete f.materials[oldKey];
+      }
+      if (f.activeMaterial === oldKey) f.activeMaterial = legacyMap[oldKey];
+    });
+    MATERIAL_ORDER.forEach((id) => {
+      if (!Number.isFinite(Number(f.materials[id]))) f.materials[id] = 0;
+    });
+    if (!MATERIALS[f.activeMaterial]) f.activeMaterial = 'cotton_weak';
     if (f.powerOn === undefined) f.powerOn = true;
     if (f.autoPayElec === undefined) f.autoPayElec = true;
     if (f.sealed === undefined) f.sealed = false;
@@ -403,7 +451,7 @@
     const space = getSpaceDef(f);
     const totalMachines = getTotalMachines(f);
     const activeTailors = f.tailors.filter((t) => !t.training);
-    const mat = MATERIALS[f.activeMaterial] || MATERIALS.cotton;
+    const mat = MATERIALS[f.activeMaterial] || MATERIALS.cotton_weak;
     const matStock = f.materials[mat.id] || 0;
     const elecInfo = getInfraUpgradeInfo(f, 'electricity');
     const wireInfo = getInfraUpgradeInfo(f, 'wiring');
@@ -439,7 +487,8 @@
     const isRunning = Object.values(checks).every(Boolean);
 
     const avgQualityBonus = workingSlots > 0 ? qualitySum / workingSlots : 0;
-    const unitsPerMin = isRunning ? unitsPerMinRaw : 0;
+    const speedFactor = 15 / Math.max(5, Number(mat.processTimeSec) || 15);
+    const unitsPerMin = isRunning ? unitsPerMinRaw * speedFactor : 0;
     const unitsPerHour = unitsPerMin * (10 / 24); // 1 game hour = 10 real min / 24 = 25 real sec
     const profitBase = Math.max(0, mat.sellValue - mat.buyCost);
     const unitSellPrice = Math.max(1, Math.round(mat.buyCost + profitBase * (1 + avgQualityBonus)));
@@ -487,40 +536,31 @@
       }
     });
 
-    // 2. Monthly Electricity Bill & Monthly Tailor Salaries (every 30 game days)
-    if (state.account && f.spaceTier > 0) {
-      const clock = C.getGameClock(state.account.createdAt);
-      const lastElec = f.lastElecDay || clock.day;
-      if (clock.day - lastElec >= ELEC_BILL_DAYS) {
-        const monthsDue = Math.min(3, Math.floor((clock.day - lastElec) / ELEC_BILL_DAYS));
-        f.lastElecDay = lastElec + monthsDue * ELEC_BILL_DAYS;
-
-        // Electricity bill (scales with machines only; unpaid goes to owedElec and auto-deducts from sales, NO factory seal)
-        // NOTE: Tailor salaries are accrued hourly in step 2b below (no monthly lump-sum double-charge)
-        if (f.electricity && r && r.isRunning) {
-          const monthlyCost = getDailyElectricityCost(f);
-          const dailyDue = Math.round(monthlyCost * (monthsDue / 30));
-          if (dailyDue > 0) {
-            if (f.autoPayElec !== false && state.cash >= dailyDue) {
-              state.cash = Math.max(0, Math.round(state.cash - dailyDue));
-              f.totalExpenses = Math.round((f.totalExpenses || 0) + dailyDue);
-              f.powerOn = true;
-              f.unpaidElecDays = 0;
-              S.addLedgerEntry(state, 'upgrade', 'Electricity Bill', `Auto-paid`, -dailyDue);
-              changed = true;
-            } else {
-              f.owedElec = Math.round((f.owedElec || 0) + dailyDue);
-              f.powerOn = true;
-              f.sealed = false;
-              changed = true;
-            }
-          }
+    // 2. Continuous Electricity Bill Accrual (same 25s game-hour cycle as Salary & Rent)
+    const r = getRates(f);
+    if (f.electricity && f.spaceTier > 0 && dtSec > 0 && r && r.isRunning) {
+      const monthlyElec = getDailyElectricityCost(f);
+      const elecPerRealSec = monthlyElec / (30 * 24 * 25);
+      f.accruedElec = (Number(f.accruedElec) || 0) + elecPerRealSec * dtSec;
+      const wholeElec = Math.floor(f.accruedElec);
+      if (wholeElec >= 1) {
+        f.accruedElec -= wholeElec;
+        const paidElec = Math.min(state.cash, wholeElec);
+        if (paidElec > 0) {
+          state.cash = Math.max(0, Math.round(state.cash - paidElec));
+          f.totalExpenses = Math.round((f.totalExpenses || 0) + paidElec);
+          f.powerOn = true;
+          f.unpaidElecDays = 0;
+          changed = true;
+        }
+        if (wholeElec > paidElec) {
+          f.owedElec = Math.round((f.owedElec || 0) + (wholeElec - paidElec));
+          changed = true;
         }
       }
     }
 
     // 2b. Hourly Tailor Salary (per GAME DAY = 10 real min; accrued every 25s game hour) & Hourly Space Rent
-    const r = getRates(f);
     if (f.tailors.length > 0 && dtSec > 0) {
       const totalDailySalary = f.tailors.reduce((sum, t) => sum + getTailorSalary(t), 0);
       const salaryPerRealSec = totalDailySalary / (24 * 25); // full daily salary every 10 real min (24 * 25s)
@@ -1247,38 +1287,67 @@
   }
 
   function renderMaterials(state, f) {
-    const cards = MATERIAL_ORDER.map((id) => {
+    const activeTier = Math.max(1, Number(f.spaceTier) || 1);
+    const totalStock = MATERIAL_ORDER.reduce((sum, id) => sum + Math.max(0, Math.floor(Number(f.materials[id]) || 0)), 0);
+    const typePills = FABRIC_TYPE_ORDER.map((tId) => {
+      const t = FABRIC_TYPES[tId];
+      const unlocked = activeTier >= t.unlockTier;
+      const tStock = FABRIC_GRADE_ORDER.reduce((s, gId) => s + Math.max(0, Math.floor(Number(f.materials[`${tId}_${gId}`]) || 0)), 0);
+      return `<button type="button" class="filter-pill ${selectedMatType === tId ? 'active' : ''}" data-mat-type="${tId}">
+        ${t.name}${tStock > 0 ? ` (${tStock})` : ''}${unlocked ? '' : ` · T${t.unlockTier}`}
+      </button>`;
+    }).join('');
+
+    const curType = FABRIC_TYPES[selectedMatType] || FABRIC_TYPES.cotton;
+    const typeUnlocked = activeTier >= curType.unlockTier;
+    const customQty = Math.max(1, Math.floor(Number(f.customMatQty) || 250));
+    const cards = FABRIC_GRADE_ORDER.map((gId) => {
+      const id = `${curType.id}_${gId}`;
       const m = MATERIALS[id];
-      const stock = f.materials[id] || 0;
+      const stock = Math.max(0, Math.floor(Number(f.materials[id]) || 0));
       const isActive = f.activeMaterial === id;
-      const customQty = Math.max(1, Math.floor(Number(f.customMatQty) || 250));
+      const profit = m.sellValue - m.buyCost;
+      const canUse = typeUnlocked && !isActive;
       return `
-        <div class="card stack-md" style="padding:15px;border-color:${isActive ? m.accent : 'var(--border-subtle)'};">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="card stack-md" style="padding:14px;border-color:${isActive ? m.accent : 'var(--border-subtle)'};opacity:${typeUnlocked ? '1' : '0.68'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <div>
-              <strong>${m.name}</strong>
-              <div class="text-muted" style="font-size:12px;">${m.qualityLabel} · Buy ${U.formatMoney(m.buyCost)} → Sell ${U.formatMoney(m.sellValue)}</div>
+              <strong>${m.typeName} · ${m.gradeName}</strong>
+              <div class="text-muted tabular" style="font-size:12px;">Buy ${U.formatMoney(m.buyCost)} → Sell ${U.formatMoney(m.sellValue)} · Profit ${U.formatMoney(profit)} · ${m.processTimeSec}s</div>
             </div>
-            <span class="tag ${stock > 0 ? 'tag-green' : 'tag-red'} tabular">${stock}</span>
+            <span class="tag ${stock > 0 ? 'tag-green' : 'tag-red'} tabular">Qty: ${stock}</span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${[10, 100, 1000].map((q) => `
-              <button type="button" class="btn btn-sm btn-primary" data-buy-mat="${id}:${q}" ${state.cash >= m.buyCost * q ? '' : 'disabled'}>
+              <button type="button" class="btn btn-sm btn-primary" data-buy-mat="${id}:${q}" ${typeUnlocked && state.cash >= m.buyCost * q ? '' : 'disabled'}>
                 +${q} (${U.formatMoney(m.buyCost * q)})
               </button>
             `).join('')}
-            <button type="button" class="btn btn-sm btn-primary" data-buy-mat="${id}:${customQty}" ${state.cash >= m.buyCost * customQty ? '' : 'disabled'}>
+            <button type="button" class="btn btn-sm btn-primary" data-buy-mat="${id}:${customQty}" ${typeUnlocked && state.cash >= m.buyCost * customQty ? '' : 'disabled'}>
               +${customQty} (${U.formatMoney(m.buyCost * customQty)})
             </button>
-            <button type="button" class="btn btn-sm btn-secondary" data-set-custom-qty="${id}">Set</button>
-            <button type="button" class="btn btn-sm ${isActive ? 'btn-secondary' : 'btn-ghost'}" data-use-mat="${id}" style="margin-left:auto;">
-              ${isActive ? 'Active' : 'Use'}
+            <button type="button" class="btn btn-sm btn-secondary" data-set-custom-qty="${id}" ${typeUnlocked ? '' : 'disabled'}>Set</button>
+            <button type="button" class="btn btn-sm ${isActive ? 'btn-secondary' : 'btn-ghost'}" data-use-mat="${id}" style="margin-left:auto;" ${canUse ? '' : (isActive ? '' : 'disabled')}>
+              ${isActive ? 'Active' : typeUnlocked ? 'Use' : `Need T${curType.unlockTier}`}
             </button>
           </div>
         </div>
       `;
     }).join('');
-    return `<div class="grid-2">${cards}</div>`;
+
+    return `
+      <div class="stack-md">
+        <div class="card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:13px;">Fabric Materials (5 Types × 4 Grades)</strong>
+            <div class="text-muted tabular" style="font-size:12px;">Active: ${(MATERIALS[f.activeMaterial] || MATERIALS.cotton_weak).name}</div>
+          </div>
+          <span class="tag tag-blue tabular">Total Stock: ${totalStock}</span>
+        </div>
+        <div class="filter-bar">${typePills}</div>
+        <div class="grid-2">${cards}</div>
+      </div>
+    `;
   }
 
   function bulkAutoAssign(app) {
@@ -1727,6 +1796,12 @@
           S.saveState(app.state);
           buyMaterial(app, mid, qty);
         });
+      });
+    });
+    container.querySelectorAll('[data-mat-type]').forEach((b) => {
+      b.addEventListener('click', () => {
+        selectedMatType = b.getAttribute('data-mat-type');
+        render(app);
       });
     });
     container.querySelectorAll('[data-use-mat]').forEach((b) => {

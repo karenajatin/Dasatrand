@@ -564,32 +564,28 @@
 
     const clock = app.state.account ? C.getGameClock(app.state.account.createdAt) : { day: 1 };
 
-    // 2. Monthly electricity bill (every 30 game days, respects Auto-Pay)
-    if (f.electricity && f.spaceTier > 0 && clock.day - (f.lastElecDay || 1) >= ELEC_BILL_DAYS) {
-      const monthsDue = Math.min(3, Math.floor((clock.day - (f.lastElecDay || 1)) / ELEC_BILL_DAYS));
-      f.lastElecDay = (f.lastElecDay || 1) + monthsDue * ELEC_BILL_DAYS;
-      const elecDue = getDailyElectricityCost(f) * monthsDue;
-      if (elecDue > 0) {
-        if (f.autoPayElec !== false && app.state.cash >= elecDue && !f.sealed) {
-          app.state.cash = C.roundMoney(app.state.cash - elecDue);
-          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + elecDue);
-          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + elecDue);
+    // 2. Continuous Electricity Bill Accrual (same 25s game-hour cycle as Salary & Rent)
+    const r = getRates(f);
+    if (f.electricity && f.spaceTier > 0 && dtSec > 0 && r && r.isRunning) {
+      const monthlyElec = getDailyElectricityCost(f);
+      const elecPerRealSec = monthlyElec / (30 * 24 * 25);
+      f.accruedElec = (Number(f.accruedElec) || 0) + elecPerRealSec * dtSec;
+      const wholeElec = Math.floor(f.accruedElec);
+      if (wholeElec >= 1) {
+        f.accruedElec -= wholeElec;
+        const paidElec = Math.min(app.state.cash, wholeElec);
+        if (paidElec > 0) {
+          app.state.cash = Math.max(0, C.roundMoney(app.state.cash - paidElec));
+          f.totalExpenses = C.roundMoney((f.totalExpenses || 0) + paidElec);
+          f.dailyExpenses = C.roundMoney((f.dailyExpenses || 0) + paidElec);
           f.powerOn = true;
           f.unpaidElecDays = 0;
-          f.owedElec = 0;
-          S.addLedgerEntry(app.state, 'upgrade', 'Shoe Electricity', `Auto-paid ${monthsDue}mo`, -elecDue);
-        } else {
-          f.powerOn = false;
-          f.unpaidElecDays = Math.min(MAX_UNPAID_ELEC_DAYS, (f.unpaidElecDays || 0) + monthsDue);
-          f.owedElec = C.roundMoney((f.owedElec || 0) + elecDue);
-          if (f.unpaidElecDays >= MAX_UNPAID_ELEC_DAYS) {
-            f.sealed = true;
-            U.showToast('Shoe Factory Sealed!', `Unpaid electricity ${MAX_UNPAID_ELEC_DAYS} months`, 'error');
-          } else {
-            U.showToast('Shoe Power Cut!', f.autoPayElec === false ? 'Auto-Pay is OFF — pay monthly bill' : 'Insufficient cash for bill', 'warning');
-          }
+          changed = true;
         }
-        changed = true;
+        if (wholeElec > paidElec) {
+          f.owedElec = C.roundMoney((f.owedElec || 0) + (wholeElec - paidElec));
+          changed = true;
+        }
       }
     }
 
@@ -620,7 +616,6 @@
     }
 
     // 2b. Hourly Staff Salary Accrual: Daily Salary / 24 per game hour (1 game hour = 10 min / 24 = 25 real sec)
-    const r = getRates(f);
     if (f.employees.length > 0 && dtSec > 0) {
       const salaryPerRealSec = r.dailySalary / (24 * 25);
       f.accruedWages = (Number(f.accruedWages) || 0) + salaryPerRealSec * dtSec;
