@@ -502,9 +502,14 @@
               </h2>
               <p class="card-subtitle">${U.escapeHtml(def.deptName)} · ${U.escapeHtml(def.estTime)} est. · Lv ${lv}/${def.maxLevel}</p>
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" data-goto="upgrades">
-              ${U.icon('upgrades')} Upgrade
-            </button>
+            ${(() => {
+              const upgCost = C.getTaskUpgradeCost(activeTask, lv);
+              if (upgCost === null) return `<span class="tag tag-green">MAX Lv ${def.maxLevel}</span>`;
+              const nextRw = C.getTaskReward(activeTask, lv + 1);
+              return `<button type="button" class="btn btn-sm ${state.cash >= upgCost ? 'btn-primary' : 'btn-secondary'}" id="task-inline-upgrade-btn" data-upgrade-task="${activeTask}" ${state.cash >= upgCost ? '' : 'disabled'}>
+                ${U.icon('upgrades')} Upgrade ${U.formatMoney(upgCost)} → ${U.formatMoney(nextRw)}
+              </button>`;
+            })()}
           </div>
 
           <div class="arena-meta">
@@ -724,6 +729,14 @@
         U.playSound('click');
         render(app);
         if (isMobileClick) window.scrollTo(0, 0);
+      });
+    });
+
+    container.querySelectorAll('[data-upgrade-task]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (global.DTUpgrades && global.DTUpgrades.buyTaskUpgrade) {
+          global.DTUpgrades.buyTaskUpgrade(app, btn.getAttribute('data-upgrade-task'));
+        }
       });
     });
 

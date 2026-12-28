@@ -240,13 +240,10 @@
           </div>
         </div>
 
-        <!-- Separate Action Buttons Below Cash Card -->
-        <div class="dash-action-row">
-          <button type="button" class="btn btn-primary btn-lg dash-action-btn" data-goto="tasks">
+        <!-- Separate Action Button Below Cash Card -->
+        <div class="dash-action-row" style="grid-template-columns:1fr;">
+          <button type="button" class="btn btn-primary btn-lg dash-action-btn" data-goto="tasks" style="width:100%;">
             ${U.icon('tasks')} Open Task Center
-          </button>
-          <button type="button" class="btn btn-secondary btn-lg dash-action-btn" data-goto="upgrades">
-            ${U.icon('upgrades')} Upgrades${affordableUpgrades > 0 ? ` (${affordableUpgrades})` : ''}
           </button>
         </div>
 

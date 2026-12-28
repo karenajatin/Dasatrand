@@ -154,5 +154,5 @@
     });
   }
 
-  global.DTUpgrades = { countAffordable, undoLastUpgrade, render };
+  global.DTUpgrades = { countAffordable, buyTaskUpgrade, undoLastUpgrade, render };
 })(window);

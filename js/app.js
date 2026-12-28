@@ -18,7 +18,7 @@
     settings: { title: 'Settings', subtitle: 'Save & options' }
   };
 
-  const VIEW_ORDER = ['dashboard', 'tasks', 'upgrades', 'business', 'stats', 'settings'];
+  const VIEW_ORDER = ['dashboard', 'tasks', 'business', 'stats', 'settings'];
   const ROUTE_STORAGE_KEY = 'dt_last_route';
 
   function saveLastRoute(view, business) {
@@ -33,8 +33,9 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && VIEW_META[parsed.view]) {
+          const safeView = parsed.view === 'upgrades' ? 'tasks' : parsed.view;
           return {
-            view: parsed.view,
+            view: safeView,
             business: parsed.business === 'cloth' || parsed.business === 'shoe' ? parsed.business : null
           };
         }
