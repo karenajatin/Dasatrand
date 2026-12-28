@@ -266,25 +266,27 @@
         }
       });
 
-      window.addEventListener('beforeunload', () => {
+      const saveNow = () => {
         if (this.state) {
           this.state.lastActiveAt = Date.now();
           S.saveState(this.state);
         }
-      });
+      };
+      const wakeCatchUp = () => {
+        if (this.runOfflineCatchUp()) {
+          this.updateHud();
+          this.renderActiveView();
+        }
+      };
+
+      window.addEventListener('beforeunload', saveNow);
+      window.addEventListener('pagehide', saveNow);
+      window.addEventListener('pageshow', wakeCatchUp);
+      window.addEventListener('focus', wakeCatchUp);
 
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          if (this.state) {
-            this.state.lastActiveAt = Date.now();
-            S.saveState(this.state);
-          }
-        } else {
-          if (this.runOfflineCatchUp()) {
-            this.updateHud();
-            this.renderActiveView();
-          }
-        }
+        if (document.hidden) saveNow();
+        else wakeCatchUp();
       });
     },
 
@@ -292,15 +294,18 @@
       if (!this.state) return false;
       const now = Date.now();
       const last = Number(this.state.lastActiveAt) || 0;
+      if (last <= 0) {
+        this.state.lastActiveAt = now;
+        return false;
+      }
+      const elapsedSec = Math.min(30 * 24 * 3600, Math.floor((now - last) / 1000));
+      if (elapsedSec < 3) return false;
       this.state.lastActiveAt = now;
-      if (last <= 0) return false;
-      const elapsedSec = Math.min(7 * 24 * 3600, Math.floor((now - last) / 1000));
-      if (elapsedSec < 2) return false;
       let changed = false;
       if (global.DTFactory && global.DTFactory.tick(this, elapsedSec)) changed = true;
       if (global.DTShoe && global.DTShoe.tick(this, elapsedSec)) changed = true;
       if (this.checkLoans()) changed = true;
-      if (changed) S.saveState(this.state);
+      S.saveState(this.state);
       return changed;
     },
 
@@ -810,14 +815,20 @@
       if (this.factoryInterval) clearInterval(this.factoryInterval);
 
       this.factoryInterval = setInterval(() => {
-        if (this.state) this.state.lastActiveAt = Date.now();
+        if (document.hidden) return;
         let changed = false;
         let shoeLive = false;
+        const now = Date.now();
+        const last = this.state ? (Number(this.state.lastActiveAt) || 0) : 0;
+        const gapSec = last > 0 ? Math.min(30 * 24 * 3600, Math.floor((now - last) / 1000)) : 1;
+        const stepSec = gapSec >= 3 ? gapSec : 1;
+        if (this.state) this.state.lastActiveAt = now;
+
         if (global.DTFactory) {
-          if (global.DTFactory.tick(this, 1)) changed = true;
+          if (global.DTFactory.tick(this, stepSec)) changed = true;
         }
         if (global.DTShoe) {
-          if (global.DTShoe.tick(this, 1)) changed = true;
+          if (global.DTShoe.tick(this, stepSec)) changed = true;
           shoeLive = this.activeBusiness === 'shoe' && global.DTShoe.hasActiveWork(this.state);
         }
         if (this.checkLoans()) changed = true;
