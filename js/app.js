@@ -14,11 +14,12 @@
     tasks: { title: 'Task Center', subtitle: '4 mini-games' },
     upgrades: { title: 'Upgrades', subtitle: '2× per level' },
     business: { title: 'Business', subtitle: 'Cloth & Shoe' },
+    realestate: { title: 'Real Estate', subtitle: '1,000 properties · 300 India · 700 Global' },
     stats: { title: 'Statistics', subtitle: 'Stats & ledger' },
     settings: { title: 'Settings', subtitle: 'Save & options' }
   };
 
-  const VIEW_ORDER = ['dashboard', 'tasks', 'business', 'stats', 'settings'];
+  const VIEW_ORDER = ['dashboard', 'tasks', 'business', 'realestate', 'stats', 'settings'];
   const ROUTE_STORAGE_KEY = 'dt_last_route';
 
   function saveLastRoute(view, business) {
@@ -262,7 +263,7 @@
         const tag = e.target && e.target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
         const idx = Number(e.key) - 1;
-        if (e.key >= '1' && e.key <= '5' && VIEW_ORDER[idx]) {
+        if (e.key >= '1' && e.key <= '6' && VIEW_ORDER[idx]) {
           this.navigate(VIEW_ORDER[idx]);
         }
       });
@@ -305,6 +306,7 @@
       let changed = false;
       if (global.DTFactory && global.DTFactory.tick(this, elapsedSec)) changed = true;
       if (global.DTShoe && global.DTShoe.tick(this, elapsedSec)) changed = true;
+      if (global.DTRealEstate && global.DTRealEstate.tick(this, elapsedSec)) changed = true;
       if (this.checkLoans()) changed = true;
       S.saveState(this.state);
       return changed;
@@ -384,6 +386,7 @@
       else if (this.activeView === 'tasks') global.DTTasks.render(this);
       else if (this.activeView === 'upgrades') global.DTUpgrades.render(this);
       else if (this.activeView === 'business') this.renderBusinessView();
+      else if (this.activeView === 'realestate' && global.DTRealEstate) global.DTRealEstate.render(this);
       else if (this.activeView === 'stats') global.DTStats.render(this);
       else if (this.activeView === 'settings') global.DTSettings.render(this);
     },
@@ -832,14 +835,17 @@
           if (global.DTShoe.tick(this, stepSec)) changed = true;
           shoeLive = this.activeBusiness === 'shoe' && global.DTShoe.hasActiveWork(this.state);
         }
+        if (global.DTRealEstate) {
+          if (global.DTRealEstate.tick(this, stepSec)) changed = true;
+        }
         if (this.checkLoans()) changed = true;
         const hasTraining = this.state.factory && Array.isArray(this.state.factory.tailors) && this.state.factory.tailors.some((t) => t.training);
         if (changed) {
           this.checkMilestones(false);
           this.updateHud();
           const activeEl = document.activeElement;
-          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && activeEl.closest('#view-business');
-          if ((this.activeView === 'business' && !interactingWithInput) || this.activeView === 'dashboard') {
+          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && (activeEl.closest('#view-business') || activeEl.closest('#view-realestate'));
+          if (((this.activeView === 'business' || this.activeView === 'realestate') && !interactingWithInput) || this.activeView === 'dashboard') {
             this.renderActiveView();
           }
         } else if ((hasTraining || shoeLive) && this.activeView === 'business') {

@@ -37,6 +37,7 @@
       unlockedMilestones: [],
       lastUndo: null,
       factory: null,
+      realEstate: null,
       history: [{ t: now, cash: 0, lifetime: 0, taskIncome: 0 }],
       ledger: [],
 
@@ -159,6 +160,10 @@
 
     if (raw.shoeFactory && typeof raw.shoeFactory === 'object') {
       s.shoeFactory = raw.shoeFactory;
+    }
+
+    if (raw.realEstate && typeof raw.realEstate === 'object') {
+      s.realEstate = raw.realEstate;
     }
 
     if (Array.isArray(raw.loans)) {

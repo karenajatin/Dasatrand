@@ -80,12 +80,24 @@
   }
 
   function formatCompactMoney(value) {
-    const n = Math.round(Number(value) || 0);
+    const n = Number(value) || 0;
     const abs = Math.abs(n);
     const sign = n < 0 ? '-' : '';
-    if (abs >= 1e6) return `${sign}$${abs % 1e6 === 0 ? abs / 1e6 : (abs / 1e6).toFixed(1)}M`;
+    const fmt = (num) => {
+      if (num >= 100) return Math.round(num).toString();
+      if (num >= 10) return Number(num.toFixed(1)).toString();
+      return Number(num.toFixed(2)).toString();
+    };
+    if (abs >= 1e15) return formatMoney(n);
+    if (abs >= 1e12) return `${sign}$${fmt(abs / 1e12)}T`;
+    if (abs >= 1e9) return `${sign}$${fmt(abs / 1e9)}B`;
+    if (abs >= 1e6) return `${sign}$${fmt(abs / 1e6)}M`;
     if (abs >= 1e4) return `${sign}$${Math.round(abs / 1e3)}K`;
     return formatMoney(n);
+  }
+
+  function formatSmartMoney(value, showSign) {
+    return formatMoney(value, showSign);
   }
 
   function formatTime(ts) {
@@ -273,6 +285,7 @@
     escapeHtml,
     formatMoney,
     formatCompactMoney,
+    formatSmartMoney,
     formatTime,
     formatRelativeTime,
     formatDate,

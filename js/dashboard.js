@@ -318,6 +318,8 @@
         U.playSound('click');
         if (name === 'Business') {
           app.navigate('business');
+        } else if (name === 'Real Estate') {
+          app.navigate('realestate');
         } else {
           U.showToast(name, 'Coming next', 'info');
         }
