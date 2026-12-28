@@ -100,6 +100,18 @@
     return formatMoney(value, showSign);
   }
 
+  function formatRem(value, showSign) {
+    const n = Math.round(Number(value) || 0);
+    const abs = Math.abs(n);
+    const formatted = abs.toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0
+    });
+    if (n < 0) return `-${formatted} REM`;
+    if (showSign && n > 0) return `+${formatted} REM`;
+    return `${formatted} REM`;
+  }
+
   function formatTime(ts) {
     if (!ts) return '—';
     const d = new Date(ts);
@@ -242,6 +254,21 @@
     }, 1050);
   }
 
+  // Floating +X REM badge near the header REM coin pill
+  function showRemFloat(amount) {
+    const state = global.DTApp && global.DTApp.state;
+    if (state && state.settings && !state.settings.animationsEnabled) return;
+    const anchor = document.getElementById('header-rem-pill') || document.getElementById('header-cash-pill');
+    if (!anchor) return;
+    const el = document.createElement('span');
+    el.className = `cash-float rem-float ${amount >= 0 ? 'pos' : 'neg'}`;
+    el.textContent = formatRem(amount, true);
+    anchor.appendChild(el);
+    setTimeout(() => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 1050);
+  }
+
   // Reusable confirmation modal
   function showConfirmModal({ title, message, confirmText, danger, onConfirm }) {
     const root = document.getElementById('modal-root');
@@ -286,12 +313,14 @@
     formatMoney,
     formatCompactMoney,
     formatSmartMoney,
+    formatRem,
     formatTime,
     formatRelativeTime,
     formatDate,
     playSound,
     showToast,
     showCashFloat,
+    showRemFloat,
     showConfirmModal
   };
 })(window);

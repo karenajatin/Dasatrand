@@ -23,6 +23,7 @@
       // Strictly starts at $0, no upgrades, no account yet
       account: null, // { name, age, country, provider: 'google', createdAt }
       cash: 0,
+      rem: 0, // Real Estate Money (earned from rent; required for Rare estates)
       lifetimeEarnings: 0,
       taskIncome: 0,
 
@@ -86,6 +87,7 @@
     }
 
     s.cash = sanitizeNumber(raw.cash, 0, 0);
+    s.rem = sanitizeNumber(raw.rem, 0, 0);
     s.taskIncome = sanitizeNumber(raw.taskIncome, 0, 0);
     s.lifetimeEarnings = sanitizeNumber(Math.max(Number(raw.lifetimeEarnings) || 0, s.taskIncome), 0, 0);
 
@@ -150,7 +152,8 @@
           type: e.type,
           title: String(e.title || '').slice(0, 80),
           detail: String(e.detail || '').slice(0, 120),
-          amount: C.roundMoney(Number(e.amount) || 0)
+          amount: C.roundMoney(Number(e.amount) || 0),
+          currency: e.currency === 'rem' ? 'rem' : 'usd'
         }));
     }
 
@@ -196,14 +199,15 @@
     return C.TASK_ORDER.reduce((best, id) => Math.max(best, (state.taskStats[id] && state.taskStats[id].bestStreak) || 0), 0);
   }
 
-  function addLedgerEntry(state, type, title, detail, amount) {
+  function addLedgerEntry(state, type, title, detail, amount, currency) {
     state.ledger.unshift({
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       t: Date.now(),
       type,
       title,
       detail,
-      amount: C.roundMoney(amount)
+      amount: C.roundMoney(amount),
+      currency: currency === 'rem' ? 'rem' : 'usd'
     });
     if (state.ledger.length > MAX_LEDGER_ITEMS) state.ledger.length = MAX_LEDGER_ITEMS;
   }

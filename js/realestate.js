@@ -20,9 +20,11 @@
   const UPGRADE_RENT_BONUS = 0.25;
   const GAME_DAYS_PER_MONTH = 30;
   const MONTHLY_APPRECIATION_RATE = 0.04; // +4% per game month after purchase
-  const RENT_CHANCE = 0.05;               // 5% chance to get a tenant
-  const MIN_LEASE_DAYS = 3;               // random short lease centered around 5 days
-  const MAX_LEASE_DAYS = 7;               // 3, 4, 5, 6, or 7 game days
+  const RENT_CHANCE = 0.05;               // 5% chance per game day to get a tenant
+  const RENT_VALUE_RATE = 0.05;           // 5% of current appreciated property value per day (paid in REM)
+  const MIN_LEASE_DAYS = 2;               // balanced range around 5.0-day average (e.g. 3, 4, 8 => avg 5)
+  const MAX_LEASE_DAYS = 8;
+  const TARGET_AVG_LEASE_DAYS = 5;
 
   const loadedImageUrls = new Set();
   let scrollObserver = null;
@@ -68,12 +70,27 @@
     { id: 'slot_asc', label: 'Slot #' }
   ];
 
+  const OWNED_SORT_OPTIONS = [
+    { id: 'value_desc', label: 'Value ↓' },
+    { id: 'value_asc', label: 'Value ↑' },
+    { id: 'profit_desc', label: 'Profit ↓' },
+    { id: 'rent_desc', label: 'Rent ↓' },
+    { id: 'level_desc', label: 'Level ↓' },
+    { id: 'slot_asc', label: 'Slot #' }
+  ];
+
   const ui = {
-    tab: 'rare', // 'rare' | 'vip' | 'owned' | 'all' | 'india' | 'state:<name>' | 'state:__other__' | 'country:<name>' | 'country:__other__'
+    section: 'explore', // 'explore' | 'my'
+    tab: 'rare', // 'rare' | 'vip' | 'all' | 'india' | 'state:<name>' | 'state:__other__' | 'country:<name>' | 'country:__other__'
     search: '',
     category: 'all',
     sort: 'price_asc',
-    page: 1
+    page: 1,
+    ownedTab: 'all', // 'all' | 'rented' | 'listed' | 'vacant' | 'rare' | 'vip' | 'india' | 'global'
+    ownedSearch: '',
+    ownedCategory: 'all',
+    ownedSort: 'value_desc',
+    ownedPage: 1
   };
 
   function getCurrentGameDay(state) {
@@ -83,12 +100,30 @@
     return 1;
   }
 
+  function isRareProperty(prop) {
+    return Boolean(prop && prop.tier === 'rare');
+  }
+
+  function formatPropertyMoney(prop, value, showSign) {
+    return isRareProperty(prop) ? U.formatRem(value, showSign) : U.formatSmartMoney(value, showSign);
+  }
+
+  function getPropertyBalance(state, prop) {
+    return isRareProperty(prop) ? Number(state.rem) || 0 : Number(state.cash) || 0;
+  }
+
   function ensureRealEstate(state) {
+    if (!Number.isFinite(Number(state.rem)) || Number(state.rem) < 0) {
+      state.rem = 0;
+    }
     if (!state.realEstate || typeof state.realEstate !== 'object') {
       state.realEstate = {
         owned: {},
         totalRentCollected: 0,
-        totalInvested: 0
+        totalRemCollected: 0,
+        totalInvested: 0,
+        leaseCount: 0,
+        leaseTotalDays: 0
       };
     }
     if (!state.realEstate.owned || typeof state.realEstate.owned !== 'object') {
@@ -97,8 +132,17 @@
     if (!Number.isFinite(Number(state.realEstate.totalRentCollected))) {
       state.realEstate.totalRentCollected = 0;
     }
+    if (!Number.isFinite(Number(state.realEstate.totalRemCollected))) {
+      state.realEstate.totalRemCollected = 0;
+    }
     if (!Number.isFinite(Number(state.realEstate.totalInvested))) {
       state.realEstate.totalInvested = 0;
+    }
+    if (!Number.isFinite(Number(state.realEstate.leaseCount)) || state.realEstate.leaseCount < 0) {
+      state.realEstate.leaseCount = 0;
+    }
+    if (!Number.isFinite(Number(state.realEstate.leaseTotalDays)) || state.realEstate.leaseTotalDays < 0) {
+      state.realEstate.leaseTotalDays = 0;
     }
     return state.realEstate;
   }
@@ -108,9 +152,11 @@
     return 1 + (lv - 1) * UPGRADE_RENT_BONUS;
   }
 
-  function getEffectiveLeaseRentPerDay(prop, ownedEntry) {
-    const lv = ownedEntry ? ownedEntry.level || 1 : 1;
-    return Math.max(500, Math.round(prop.rentPerDay * getLevelMultiplier(lv)));
+  // Rent = 5% of current appreciated value per day (paid in REM)
+  function getEffectiveLeaseRentPerDay(prop, ownedEntry, currentDay) {
+    const day = Number.isFinite(Number(currentDay)) ? Number(currentDay) : 1;
+    const appInfo = getAppreciationInfo(prop, ownedEntry, day);
+    return Math.max(1, Math.round(appInfo.currentValue * RENT_VALUE_RATE));
   }
 
   function getUpgradeCost(prop, ownedEntry) {
@@ -174,11 +220,28 @@
     return Boolean(entry && Number(entry.rentedUntilDay) > currentDay);
   }
 
-  function rollTenantLease(entry, rollDay) {
+  // Rolling average-5-day balancer: e.g. 3d + 4d + 8d => exact 5.0d average
+  function pickBalancedLeaseDuration(re) {
+    const count = Math.floor(Number(re.leaseCount) || 0);
+    const totalDays = Math.floor(Number(re.leaseTotalDays) || 0);
+    const targetNext = (count + 1) * TARGET_AVG_LEASE_DAYS - totalDays;
+    let duration;
+    if (Math.abs(targetNext - TARGET_AVG_LEASE_DAYS) >= 2) {
+      duration = targetNext;
+    } else {
+      const jitter = Math.floor(Math.random() * 5) - 2; // -2..+2 around target
+      duration = targetNext + jitter;
+    }
+    duration = Math.max(MIN_LEASE_DAYS, Math.min(MAX_LEASE_DAYS, Math.round(duration)));
+    re.leaseCount = count + 1;
+    re.leaseTotalDays = totalDays + duration;
+    return duration;
+  }
+
+  function rollTenantLease(re, entry, rollDay) {
     entry.lastRentRollDay = rollDay;
     if (Math.random() < RENT_CHANCE) {
-      const span = MAX_LEASE_DAYS - MIN_LEASE_DAYS + 1;
-      const duration = MIN_LEASE_DAYS + Math.floor(Math.random() * span); // 3..7 random days
+      const duration = pickBalancedLeaseDuration(re);
       entry.rentedUntilDay = rollDay + duration;
       entry.leaseDurationDays = duration;
       entry.leaseStartedDay = rollDay;
@@ -193,6 +256,7 @@
     const ids = Object.keys(re.owned);
     let ownedCount = 0;
     let portfolioValue = 0;
+    let rarePortfolioValue = 0;
     let pendingRent = 0;
     let activeLeases = 0;
     let listedCount = 0;
@@ -202,19 +266,28 @@
       const entry = re.owned[id];
       if (!prop || !entry || prop.status !== 'active') return;
       ownedCount += 1;
-      portfolioValue += getAppreciationInfo(prop, entry, currentDay).currentValue;
+      const val = getAppreciationInfo(prop, entry, currentDay).currentValue;
+      if (isRareProperty(prop)) rarePortfolioValue += val;
+      else portfolioValue += val;
       pendingRent += Math.floor(Number(entry.accruedRent) || 0);
       if (isLeaseActive(entry, currentDay)) activeLeases += 1;
       else if (entry.listedForRent) listedCount += 1;
     });
 
+    const leaseCount = Math.floor(Number(re.leaseCount) || 0);
+    const avgLeaseDays = leaseCount > 0 ? Math.round((re.leaseTotalDays / leaseCount) * 10) / 10 : TARGET_AVG_LEASE_DAYS;
+
     return {
       ownedCount,
       portfolioValue,
+      rarePortfolioValue,
+      remBalance: Math.round(Number(state.rem) || 0),
       pendingRent,
       activeLeases,
       listedCount,
-      totalRentCollected: Math.round(re.totalRentCollected || 0)
+      leaseCount,
+      avgLeaseDays,
+      totalRentCollected: Math.round(re.totalRemCollected || re.totalRentCollected || 0)
     };
   }
 
@@ -251,7 +324,7 @@
         const daysLeft = Math.max(0, Number(entry.rentedUntilDay) - currentDay);
         const billableFraction = Math.min(dayFraction, daysLeft);
         if (billableFraction > 0) {
-          const gain = getEffectiveLeaseRentPerDay(prop, entry) * billableFraction;
+          const gain = getEffectiveLeaseRentPerDay(prop, entry, currentDay) * billableFraction;
           entry.accruedRent = (Number(entry.accruedRent) || 0) + gain;
           const after = Math.floor(entry.accruedRent);
           if (after > before) changed = true;
@@ -269,12 +342,12 @@
         if (currentDay > lastRoll) {
           const startRoll = lastRoll > 0 ? Math.max(lastRoll + 1, currentDay - 60) : currentDay;
           for (let d = startRoll; d <= currentDay; d++) {
-            const wonDays = rollTenantLease(entry, d);
+            const wonDays = rollTenantLease(re, entry, d);
             if (wonDays > 0) {
               // If lease caught up partially offline, credit elapsed whole days inside that lease
               const completedInLease = Math.min(wonDays, Math.max(0, currentDay - d));
               if (completedInLease > 0) {
-                const caughtUp = getEffectiveLeaseRentPerDay(prop, entry) * completedInLease;
+                const caughtUp = getEffectiveLeaseRentPerDay(prop, entry, d) * completedInLease;
                 entry.accruedRent = (Number(entry.accruedRent) || 0) + caughtUp;
               }
               if (currentDay >= entry.rentedUntilDay) {
@@ -315,7 +388,7 @@
     let wonDays = 0;
     const lastRoll = Math.floor(Number(entry.lastRentRollDay) || 0);
     if (currentDay > lastRoll) {
-      wonDays = rollTenantLease(entry, currentDay);
+      wonDays = rollTenantLease(re, entry, currentDay);
       if (wonDays > 0) {
         U.playSound('success');
       } else {
@@ -348,13 +421,13 @@
 
     if (collected <= 0) return;
 
-    state.cash = C.roundMoney(state.cash + collected);
-    state.lifetimeEarnings = C.roundMoney(state.lifetimeEarnings + collected);
-    re.totalRentCollected = C.roundMoney((re.totalRentCollected || 0) + collected);
-    S.addLedgerEntry(state, 'task', 'Lease Rent Collected', `${propCount} propert${propCount === 1 ? 'y' : 'ies'}`, collected);
+    state.rem = C.roundMoney((Number(state.rem) || 0) + collected);
+    re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + collected);
+    S.addLedgerEntry(state, 'task', 'Lease Rent Collected', `${propCount} propert${propCount === 1 ? 'y' : 'ies'}`, collected, 'rem');
     S.recordHistorySnapshot(state, false);
     U.playSound('sale');
-    U.showCashFloat(collected);
+    if (U.showRemFloat) U.showRemFloat(collected);
+    else U.showCashFloat(collected);
     app.onStateChanged();
   }
 
@@ -364,16 +437,24 @@
     const prop = D.PROPERTY_MAP.get(propId);
     if (!prop || prop.status !== 'active') return false;
     if (re.owned[propId]) return false;
-    if (state.cash < prop.price) {
+
+    const rare = isRareProperty(prop);
+    if (getPropertyBalance(state, prop) < prop.price) {
       U.playSound('error');
       return false;
     }
 
     const currentDay = getCurrentGameDay(state);
-    state.cash = C.roundMoney(state.cash - prop.price);
+    if (rare) {
+      state.rem = C.roundMoney((Number(state.rem) || 0) - prop.price);
+    } else {
+      state.cash = C.roundMoney(state.cash - prop.price);
+      re.totalInvested = C.roundMoney((re.totalInvested || 0) + prop.price);
+    }
     re.owned[propId] = {
       boughtDay: currentDay,
       boughtPrice: prop.price,
+      currency: rare ? 'rem' : 'usd',
       upgradeSpent: 0,
       level: 1,
       listedForRent: false,
@@ -384,11 +465,18 @@
       totalRentEarned: 0,
       _lastMonthSeen: 0
     };
-    re.totalInvested = C.roundMoney((re.totalInvested || 0) + prop.price);
-    S.addLedgerEntry(state, 'upgrade', 'Property Purchased', `${D.formatSlotNumber(prop.slot)} · ${prop.name}`, -prop.price);
+    S.addLedgerEntry(
+      state,
+      'upgrade',
+      rare ? 'Rare Estate Purchased' : 'Property Purchased',
+      `${D.formatSlotNumber(prop.slot)} · ${prop.name}`,
+      -prop.price,
+      rare ? 'rem' : 'usd'
+    );
     S.recordHistorySnapshot(state, true);
     U.playSound('upgrade');
-    U.showCashFloat(-prop.price);
+    if (rare && U.showRemFloat) U.showRemFloat(-prop.price);
+    else U.showCashFloat(-prop.price);
     app.onStateChanged();
     return true;
   }
@@ -400,20 +488,26 @@
     const entry = re.owned[propId];
     if (!prop || !entry) return false;
 
+    const rare = isRareProperty(prop);
     const cost = getUpgradeCost(prop, entry);
-    if (cost === null || state.cash < cost) {
+    if (cost === null || getPropertyBalance(state, prop) < cost) {
       U.playSound('error');
       return false;
     }
 
-    state.cash = C.roundMoney(state.cash - cost);
+    if (rare) {
+      state.rem = C.roundMoney((Number(state.rem) || 0) - cost);
+    } else {
+      state.cash = C.roundMoney(state.cash - cost);
+      re.totalInvested = C.roundMoney((re.totalInvested || 0) + cost);
+    }
     entry.level = (entry.level || 1) + 1;
     entry.upgradeSpent = (Number(entry.upgradeSpent) || 0) + cost;
-    re.totalInvested = C.roundMoney((re.totalInvested || 0) + cost);
-    S.addLedgerEntry(state, 'upgrade', 'Property Upgraded', `${prop.name} → Lv ${entry.level}`, -cost);
+    S.addLedgerEntry(state, 'upgrade', 'Property Upgraded', `${prop.name} → Lv ${entry.level}`, -cost, rare ? 'rem' : 'usd');
     S.recordHistorySnapshot(state, false);
     U.playSound('upgrade');
-    U.showCashFloat(-cost);
+    if (rare && U.showRemFloat) U.showRemFloat(-cost);
+    else U.showCashFloat(-cost);
     app.onStateChanged();
     return true;
   }
@@ -425,28 +519,46 @@
     const entry = re.owned[propId];
     if (!prop || !entry) return false;
 
+    const rare = isRareProperty(prop);
     const currentDay = getCurrentGameDay(state);
     const pending = Math.floor(Number(entry.accruedRent) || 0);
     const appInfo = getAppreciationInfo(prop, entry, currentDay);
     const salePrice = appInfo.currentValue;
-    const totalPayout = salePrice + pending;
 
     delete re.owned[propId];
-    state.cash = C.roundMoney(state.cash + totalPayout);
-    if (pending > 0) {
-      state.lifetimeEarnings = C.roundMoney(state.lifetimeEarnings + pending);
-      re.totalRentCollected = C.roundMoney((re.totalRentCollected || 0) + pending);
+    if (rare) {
+      const totalRem = salePrice + pending;
+      state.rem = C.roundMoney((Number(state.rem) || 0) + totalRem);
+      if (pending > 0) re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + pending);
+      S.addLedgerEntry(
+        state,
+        'task',
+        'Rare Estate Sold',
+        `${prop.name}${appInfo.gain > 0 ? ` (+${appInfo.gainPct}% value)` : ''}${pending > 0 ? ` + lease rent` : ''}`,
+        totalRem,
+        'rem'
+      );
+      if (U.showRemFloat) U.showRemFloat(totalRem);
+    } else {
+      state.cash = C.roundMoney(state.cash + salePrice);
+      if (pending > 0) {
+        state.rem = C.roundMoney((Number(state.rem) || 0) + pending);
+        re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + pending);
+        S.addLedgerEntry(state, 'task', 'Lease Rent Collected', `${prop.name} (on sale)`, pending, 'rem');
+      }
+      S.addLedgerEntry(
+        state,
+        'task',
+        'Property Sold',
+        `${prop.name}${appInfo.gain > 0 ? ` (+${appInfo.gainPct}% value)` : ''}`,
+        salePrice,
+        'usd'
+      );
+      U.showCashFloat(salePrice);
+      if (pending > 0 && U.showRemFloat) U.showRemFloat(pending);
     }
-    S.addLedgerEntry(
-      state,
-      'task',
-      'Property Sold',
-      `${prop.name}${appInfo.gain > 0 ? ` (+${appInfo.gainPct}% value)` : ''}${pending > 0 ? ` + lease rent` : ''}`,
-      totalPayout
-    );
     S.recordHistorySnapshot(state, true);
     U.playSound('sale');
-    U.showCashFloat(totalPayout);
     app.onStateChanged();
     return true;
   }
@@ -606,14 +718,25 @@
     `;
   }
 
-  function getLocationShortcutCounts() {
+  function getLocationShortcutCounts(state) {
+    const re = ensureRealEstate(state);
     const stateCounts = {};
     const countryCounts = {};
+    let exploreTotal = 0;
+    let rareCount = 0;
+    let vipCount = 0;
+    let indiaCount = 0;
     let otherIndiaCount = 0;
     let otherCountryCount = 0;
 
     D.ALL_SLOTS.forEach((p) => {
+      if (re.owned[p.id]) return;
+      exploreTotal += 1;
+      if (p.tier === 'rare') rareCount += 1;
+      else if (p.tier === 'vip') vipCount += 1;
+
       if (p.country === 'India') {
+        indiaCount += 1;
         if (TOP_INDIA_STATE_SET.has(p.state)) {
           stateCounts[p.state] = (stateCounts[p.state] || 0) + 1;
         } else {
@@ -626,7 +749,62 @@
       }
     });
 
-    return { stateCounts, otherIndiaCount, countryCounts, otherCountryCount };
+    return {
+      exploreTotal,
+      rareCount,
+      vipCount,
+      indiaCount,
+      stateCounts,
+      otherIndiaCount,
+      countryCounts,
+      otherCountryCount
+    };
+  }
+
+  function getOwnedShortcutCounts(state, currentDay) {
+    const re = ensureRealEstate(state);
+    const counts = {
+      all: 0,
+      rented: 0,
+      listed: 0,
+      vacant: 0,
+      rare: 0,
+      vip: 0,
+      india: 0,
+      global: 0
+    };
+
+    Object.keys(re.owned).forEach((id) => {
+      const prop = D.PROPERTY_MAP.get(id);
+      const entry = re.owned[id];
+      if (!prop || !entry || prop.status !== 'active') return;
+      counts.all += 1;
+      if (isLeaseActive(entry, currentDay)) counts.rented += 1;
+      else if (entry.listedForRent) counts.listed += 1;
+      else counts.vacant += 1;
+
+      if (prop.tier === 'rare') counts.rare += 1;
+      else if (prop.tier === 'vip') counts.vip += 1;
+
+      if (prop.country === 'India') counts.india += 1;
+      else counts.global += 1;
+    });
+
+    return counts;
+  }
+
+  function matchesSearch(p, q) {
+    const slotStr = D.formatSlotNumber(p.slot).toLowerCase();
+    return (
+      slotStr.includes(q) ||
+      String(p.slot) === q ||
+      p.name.toLowerCase().includes(q) ||
+      p.city.toLowerCase().includes(q) ||
+      p.state.toLowerCase().includes(q) ||
+      p.landmark.toLowerCase().includes(q) ||
+      p.country.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q)
+    );
   }
 
   function getFilteredItems(state) {
@@ -634,9 +812,9 @@
     const q = ui.search.trim().toLowerCase();
 
     let list = D.ALL_SLOTS.filter((p) => {
+      if (re.owned[p.id]) return false;
       if (ui.tab === 'rare') return p.tier === 'rare';
       if (ui.tab === 'vip') return p.tier === 'vip';
-      if (ui.tab === 'owned') return Boolean(re.owned[p.id]);
       if (ui.tab === 'india') return p.country === 'India';
       if (ui.tab.startsWith('state:')) {
         const target = ui.tab.slice(6);
@@ -658,19 +836,7 @@
     }
 
     if (q) {
-      list = list.filter((p) => {
-        const slotStr = D.formatSlotNumber(p.slot).toLowerCase();
-        return (
-          slotStr.includes(q) ||
-          String(p.slot) === q ||
-          p.name.toLowerCase().includes(q) ||
-          p.city.toLowerCase().includes(q) ||
-          p.state.toLowerCase().includes(q) ||
-          p.landmark.toLowerCase().includes(q) ||
-          p.country.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q)
-        );
-      });
+      list = list.filter((p) => matchesSearch(p, q));
     }
 
     list = list.slice();
@@ -680,6 +846,70 @@
       list.sort((a, b) => b.price - a.price || a.slot - b.slot);
     } else if (ui.sort === 'sqft_desc') {
       list.sort((a, b) => (b.sqft || 0) - (a.sqft || 0) || a.slot - b.slot);
+    } else {
+      list.sort((a, b) => a.slot - b.slot);
+    }
+
+    return list;
+  }
+
+  function getFilteredOwnedItems(state, currentDay) {
+    const re = ensureRealEstate(state);
+    const q = ui.ownedSearch.trim().toLowerCase();
+
+    let list = Object.keys(re.owned)
+      .map((id) => D.PROPERTY_MAP.get(id))
+      .filter((p) => p && p.status === 'active' && re.owned[p.id]);
+
+    list = list.filter((p) => {
+      const entry = re.owned[p.id];
+      if (ui.ownedTab === 'rented') return isLeaseActive(entry, currentDay);
+      if (ui.ownedTab === 'listed') return !isLeaseActive(entry, currentDay) && Boolean(entry.listedForRent);
+      if (ui.ownedTab === 'vacant') return !isLeaseActive(entry, currentDay) && !entry.listedForRent;
+      if (ui.ownedTab === 'rare') return p.tier === 'rare';
+      if (ui.ownedTab === 'vip') return p.tier === 'vip';
+      if (ui.ownedTab === 'india') return p.country === 'India';
+      if (ui.ownedTab === 'global') return p.country !== 'India';
+      return true;
+    });
+
+    if (ui.ownedCategory !== 'all') {
+      list = list.filter((p) => p.category === ui.ownedCategory);
+    }
+
+    if (q) {
+      list = list.filter((p) => matchesSearch(p, q));
+    }
+
+    const appCache = new Map();
+    const getApp = (p) => {
+      if (!appCache.has(p.id)) {
+        appCache.set(p.id, getAppreciationInfo(p, re.owned[p.id], currentDay));
+      }
+      return appCache.get(p.id);
+    };
+
+    list = list.slice();
+    if (ui.ownedSort === 'value_desc') {
+      list.sort((a, b) => getApp(b).currentValue - getApp(a).currentValue || a.slot - b.slot);
+    } else if (ui.ownedSort === 'value_asc') {
+      list.sort((a, b) => getApp(a).currentValue - getApp(b).currentValue || a.slot - b.slot);
+    } else if (ui.ownedSort === 'profit_desc') {
+      list.sort((a, b) => getApp(b).gain - getApp(a).gain || getApp(b).currentValue - getApp(a).currentValue || a.slot - b.slot);
+    } else if (ui.ownedSort === 'rent_desc') {
+      list.sort((a, b) => {
+        const ea = re.owned[a.id];
+        const eb = re.owned[b.id];
+        const pa = Math.floor(Number(ea.accruedRent) || 0);
+        const pb = Math.floor(Number(eb.accruedRent) || 0);
+        if (pb !== pa) return pb - pa;
+        const ra = isLeaseActive(ea, currentDay) ? getEffectiveLeaseRentPerDay(a, ea, currentDay) : 0;
+        const rb = isLeaseActive(eb, currentDay) ? getEffectiveLeaseRentPerDay(b, eb, currentDay) : 0;
+        if (rb !== ra) return rb - ra;
+        return getEffectiveLeaseRentPerDay(b, eb, currentDay) - getEffectiveLeaseRentPerDay(a, ea, currentDay) || a.slot - b.slot;
+      });
+    } else if (ui.ownedSort === 'level_desc') {
+      list.sort((a, b) => (re.owned[b.id].level || 1) - (re.owned[a.id].level || 1) || getApp(b).currentValue - getApp(a).currentValue || a.slot - b.slot);
     } else {
       list.sort((a, b) => a.slot - b.slot);
     }
@@ -707,39 +937,43 @@
       }, 160);
     };
 
+    const rare = isRareProperty(prop);
     const appInfo = getAppreciationInfo(prop, entry, currentDay);
-    const leaseRent = getEffectiveLeaseRentPerDay(prop, entry);
+    const leaseRent = getEffectiveLeaseRentPerDay(prop, entry, currentDay);
     const upgCost = entry ? getUpgradeCost(prop, entry) : null;
     const pending = entry ? Math.floor(Number(entry.accruedRent) || 0) : 0;
     const activeLease = isLeaseActive(entry, currentDay);
     const leaseDaysLeft = activeLease ? Math.max(0, Number(entry.rentedUntilDay) - currentDay) : 0;
-    const canBuy = !entry && state.cash >= prop.price;
-    const canUpgrade = entry && upgCost !== null && state.cash >= upgCost;
+    const balance = getPropertyBalance(state, prop);
+    const canBuy = !entry && balance >= prop.price;
+    const canUpgrade = entry && upgCost !== null && balance >= upgCost;
 
     let rentBoxHtml = '';
     if (entry) {
       if (activeLease) {
         rentBoxHtml = `
           <div class="re-rent-note is-active tabular">
-            Tenant active · <strong>${leaseDaysLeft} game day${leaseDaysLeft === 1 ? '' : 's'} left</strong> (of ${entry.leaseDurationDays || leaseDaysLeft}d lease) · Pays ${U.formatSmartMoney(leaseRent)}/day
+            Tenant active · <strong>${leaseDaysLeft} game day${leaseDaysLeft === 1 ? '' : 's'} left</strong> (of ${entry.leaseDurationDays || leaseDaysLeft}d lease) · Pays <strong>${U.formatRem(leaseRent)}</strong>/day (5% of value)
           </div>
         `;
       } else if (entry.listedForRent) {
         rentBoxHtml = `
           <div class="re-rent-note is-listed tabular">
-            Listed for rent · <strong>5% chance</strong> each game day for a random 3–7 day lease (${U.formatSmartMoney(leaseRent)}/day if rented).
+            Listed for rent · <strong>5% chance</strong> each game day for a balanced ~5d lease (2–8d). Pays <strong>${U.formatRem(leaseRent)}</strong>/day (5% of current value).
           </div>
         `;
       } else {
         rentBoxHtml = `
           <div class="re-rent-note tabular">
-            No automatic rent. Property value grows <strong>+4% every game month</strong>. You can offer it for rent anytime (5% chance for a ~5-day lease).
+            Value grows <strong>+4% every game month</strong>. Offer for rent anytime: 5% chance for an avg 5-day lease (2–8d) paying <strong>5% of current value in REM</strong>.
           </div>
         `;
       }
     }
 
-    const fullPriceLine = prop.price >= 1e9 ? ` title="$${Math.round(prop.price).toLocaleString('en-US')}"` : '';
+    const displayVal = entry ? appInfo.currentValue : prop.price;
+    const displayValStr = formatPropertyMoney(prop, displayVal);
+    const fullPriceLine = displayVal >= 1e9 ? ` title="${displayValStr}"` : '';
 
     backdrop.innerHTML = `
       <div class="modal-card re-modal-card" role="dialog" aria-modal="true" aria-label="${U.escapeHtml(prop.name)}">
@@ -765,16 +999,16 @@
           </div>
           <div class="re-modal-stats">
             <div>
-              <div class="pstat-label">${entry ? 'Current Value' : 'Purchase Price'}</div>
-              <div class="pstat-val tabular"${fullPriceLine}>${U.formatSmartMoney(entry ? appInfo.currentValue : prop.price)}</div>
+              <div class="pstat-label">${entry ? `Current Value${rare ? ' (REM)' : ''}` : `Price${rare ? ' (REM Only)' : ''}`}</div>
+              <div class="pstat-val tabular${rare ? ' text-amber' : ''}"${fullPriceLine}>${displayValStr}</div>
             </div>
             <div>
-              <div class="pstat-label">${entry ? 'Monthly Growth' : 'Value Growth'}</div>
-              <div class="pstat-val tabular text-green">+4% / mo</div>
+              <div class="pstat-label">Lease Rent / Day</div>
+              <div class="pstat-val tabular text-amber">${U.formatRem(leaseRent)}</div>
             </div>
             <div>
               <div class="pstat-label">${entry ? `Level ${entry.level}/${MAX_PROPERTY_LEVEL}` : 'Rent Chance'}</div>
-              <div class="pstat-val tabular">${entry ? (appInfo.gain > 0 ? `+${appInfo.gainPct}%` : `${appInfo.daysToNextMonth}d left`) : '5% (~5d)'}</div>
+              <div class="pstat-val tabular">${entry ? (appInfo.gain > 0 ? `+${appInfo.gainPct}%` : `${appInfo.daysToNextMonth}d left`) : '5% (avg 5d)'}</div>
             </div>
           </div>
           ${entry ? `
@@ -782,37 +1016,41 @@
               ${rentBoxHtml}
               <div class="re-owned-row">
                 <div>
-                  <div class="form-label">Tenant Lease (Optional)</div>
-                  <div class="form-hint tabular">${activeLease ? `Earned so far: ${U.formatSmartMoney(entry.totalRentEarned || 0)}` : `Potential rent: ${U.formatSmartMoney(leaseRent)}/day`}</div>
+                  <div class="form-label">Tenant Lease (REM Rent · 5% of Value)</div>
+                  <div class="form-hint tabular">${activeLease ? `Earned so far: ${U.formatRem(entry.totalRentEarned || 0)}` : `Potential rent: ${U.formatRem(leaseRent)}/day`}</div>
                 </div>
                 <div class="btn-row">
-                  ${pending >= 1 ? `<button type="button" class="btn btn-primary btn-sm" id="re-modal-collect">Collect ${U.formatSmartMoney(pending)}</button>` : ''}
+                  ${pending >= 1 ? `<button type="button" class="btn btn-primary btn-sm" id="re-modal-collect">Collect ${U.formatRem(pending)}</button>` : ''}
                   ${activeLease ? '' : `<button type="button" class="btn btn-sm ${entry.listedForRent ? 'btn-secondary' : 'btn-primary'}" id="re-modal-toggle-rent">${entry.listedForRent ? 'Stop Listing' : 'Offer for Rent'}</button>`}
                 </div>
               </div>
               <div class="re-owned-row">
                 <div>
-                  <div class="form-label">${upgCost !== null ? `Upgrade to Lv ${entry.level + 1} (raises value & lease rent)` : 'Max Level Reached'}</div>
-                  <div class="form-hint tabular">${upgCost !== null ? `Cost: ${U.formatSmartMoney(upgCost)}` : '+100% lease rent bonus active'}</div>
+                  <div class="form-label">${upgCost !== null ? `Upgrade to Lv ${entry.level + 1} (raises value & 5% REM rent)` : 'Max Level Reached'}</div>
+                  <div class="form-hint tabular">${upgCost !== null ? `Cost: ${formatPropertyMoney(prop, upgCost)}` : 'Max value tier active'}</div>
                 </div>
                 <button type="button" class="btn btn-secondary btn-sm" id="re-modal-upgrade" ${canUpgrade ? '' : 'disabled'}>${upgCost !== null ? 'Upgrade' : 'Maxed'}</button>
               </div>
             </div>
           ` : `
-            <div class="form-hint tabular">
-              ${canBuy
-                ? `Value grows +4% every game month after purchase. Optional rent listing gives a 5% chance for a random 3–7 day lease (${U.formatSmartMoney(leaseRent)}/day).`
-                : `Need ${U.formatSmartMoney(prop.price - state.cash)} more cash. Value grows +4% every game month after purchase.`}
+            <div class="form-hint tabular${rare ? ' text-amber' : ''}">
+              ${rare
+                ? (canBuy
+                  ? `Rare Estate — purchase with REM coins only. Earns ${U.formatRem(leaseRent)}/day (5% of value) when rented (5% daily chance, avg 5d lease).`
+                  : `Rare Estate (REM only). Need ${U.formatRem(prop.price - balance)} more REM coins from property rent.`)
+                : (canBuy
+                  ? `Value grows +4% every game month. Optional rent pays ${U.formatRem(leaseRent)}/day (5% of current value) in REM coins (5% chance, avg 5d lease).`
+                  : `Need ${U.formatSmartMoney(prop.price - balance)} more cash. Earns ${U.formatRem(leaseRent)}/day in REM when rented.`)}
             </div>
           `}
         </div>
         <div class="modal-footer">
           ${entry ? `
-            <button type="button" class="btn btn-danger" id="re-modal-sell" style="margin-right:auto;">Sell (${U.formatSmartMoney(appInfo.currentValue)})</button>
+            <button type="button" class="btn btn-danger" id="re-modal-sell" style="margin-right:auto;">Sell (${formatPropertyMoney(prop, appInfo.currentValue)})</button>
             <button type="button" class="btn btn-secondary" data-close>Close</button>
           ` : `
             <button type="button" class="btn btn-secondary" data-close>Cancel</button>
-            <button type="button" class="btn btn-primary" id="re-modal-buy" ${canBuy ? '' : 'disabled'}>Buy (${U.formatSmartMoney(prop.price)})</button>
+            <button type="button" class="btn ${rare ? 'btn-rem' : 'btn-primary'}" id="re-modal-buy" ${canBuy ? '' : 'disabled'}>Buy (${formatPropertyMoney(prop, prop.price)})</button>
           `}
         </div>
       </div>
@@ -881,7 +1119,7 @@
         close();
         U.showConfirmModal({
           title: `Sell ${prop.name}?`,
-          message: `You will receive ${U.formatSmartMoney(appInfo.currentValue)}${appInfo.gain > 0 ? ` (includes +${U.formatSmartMoney(appInfo.gain)} growth)` : ''}${pending > 0 ? ` plus ${U.formatSmartMoney(pending)} lease rent` : ''}.`,
+          message: `You will receive ${formatPropertyMoney(prop, appInfo.currentValue)}${appInfo.gain > 0 ? ` (includes +${formatPropertyMoney(prop, appInfo.gain)} growth)` : ''}${pending > 0 ? ` plus ${U.formatRem(pending)} lease rent` : ''}.`,
           confirmText: 'Sell Property',
           danger: true,
           onConfirm: () => sellProperty(app, propId)
@@ -893,9 +1131,11 @@
     root.appendChild(backdrop);
   }
 
-  function renderCard(prop, entry, cash, cardIdx, currentDay) {
-    const canAfford = !entry && cash >= prop.price;
-    const tierClass = prop.tier === 'rare' ? ' re-card-rare' : prop.tier === 'vip' ? ' re-card-vip' : '';
+  function renderCard(prop, entry, state, cardIdx, currentDay) {
+    const rare = isRareProperty(prop);
+    const balance = getPropertyBalance(state, prop);
+    const canAfford = !entry && balance >= prop.price;
+    const tierClass = rare ? ' re-card-rare' : prop.tier === 'vip' ? ' re-card-vip' : '';
     const kickerRegion = prop.slotScope === 'Global' ? prop.country : prop.state;
 
     const appInfo = entry ? getAppreciationInfo(prop, entry, currentDay) : null;
@@ -903,12 +1143,14 @@
     const pending = entry ? Math.floor(Number(entry.accruedRent) || 0) : 0;
     const leaseDaysLeft = activeLease ? Math.max(0, Number(entry.rentedUntilDay) - currentDay) : 0;
 
-    let statusText = canAfford ? 'Affordable' : `${prop.sqft.toLocaleString('en-US')} sq ft`;
-    let statusClass = canAfford ? 'text-secondary' : 'text-muted';
+    let statusText = rare
+      ? (canAfford ? 'REM Ready' : 'REM Only')
+      : (canAfford ? 'Affordable' : `${prop.sqft.toLocaleString('en-US')} sq ft`);
+    let statusClass = rare ? 'text-amber' : (canAfford ? 'text-secondary' : 'text-muted');
     if (entry) {
       if (pending >= 1) {
-        statusText = `+${U.formatSmartMoney(pending)} ready`;
-        statusClass = 'text-green';
+        statusText = `+${U.formatRem(pending)} ready`;
+        statusClass = 'text-amber';
       } else if (activeLease) {
         statusText = `Rented · ${leaseDaysLeft}d left`;
         statusClass = 'text-green';
@@ -925,7 +1167,7 @@
     }
 
     const displayVal = entry ? appInfo.currentValue : prop.price;
-    const formattedVal = U.formatSmartMoney(displayVal);
+    const formattedVal = formatPropertyMoney(prop, displayVal);
     const isLongVal = formattedVal.length > 15;
 
     return `
@@ -941,19 +1183,19 @@
           <div class="re-card-sub">${U.escapeHtml(prop.landmark)}</div>
           <div class="re-card-metrics re-card-metrics-solo tabular">
             <div style="min-width:0;width:100%;">
-              <span class="re-metric-lbl">${entry ? 'Current Value' : 'Price'}</span>
-              <strong class="re-metric-val${isLongVal ? ' is-long-val' : ''}">${formattedVal}</strong>
+              <span class="re-metric-lbl">${entry ? (rare ? 'Current Value (REM)' : 'Current Value') : (rare ? 'Price (REM Only)' : 'Price')}</span>
+              <strong class="re-metric-val${isLongVal ? ' is-long-val' : ''}${rare ? ' is-rem' : ''}">${formattedVal}</strong>
             </div>
           </div>
           <div class="re-card-foot">
             <span class="tabular ${statusClass}">${statusText}</span>
             <button
               type="button"
-              class="btn btn-sm ${entry ? 'btn-secondary' : canAfford ? 'btn-primary' : 'btn-secondary'}"
+              class="btn btn-sm ${entry ? 'btn-secondary' : canAfford ? (rare ? 'btn-rem' : 'btn-primary') : 'btn-secondary'}"
               data-re-action="${entry ? 'open' : 'buy'}"
               data-re-id="${U.escapeHtml(prop.id)}"
               ${!entry && !canAfford ? 'disabled' : ''}
-            >${entry ? 'Manage' : 'Buy'}</button>
+            >${entry ? 'Manage' : (rare ? 'Buy REM' : 'Buy')}</button>
           </div>
         </div>
       </article>
@@ -984,13 +1226,14 @@
       if (Math.abs(dx) < 55 || Math.abs(dy) > Math.abs(dx) * 0.75) return;
 
       // Support smooth horizontal page switching (swipe left -> next set, swipe right -> prev set)
-      if (dx < 0 && ui.page < totalSets) {
-        ui.page += 1;
+      const pageKey = ui.section === 'my' ? 'ownedPage' : 'page';
+      if (dx < 0 && ui[pageKey] < totalSets) {
+        ui[pageKey] += 1;
         lastSlideDir = 'next';
         render(app);
         window.scrollTo(0, 0);
-      } else if (dx > 0 && ui.page > 1) {
-        ui.page -= 1;
+      } else if (dx > 0 && ui[pageKey] > 1) {
+        ui[pageKey] -= 1;
         lastSlideDir = 'prev';
         render(app);
         window.scrollTo(0, 0);
@@ -1005,15 +1248,25 @@
     const re = ensureRealEstate(state);
     const currentDay = getCurrentGameDay(state);
     const stats = getPortfolioStats(state);
-    const filtered = getFilteredItems(state);
+    const isMySection = ui.section === 'my';
 
+    const locCounts = getLocationShortcutCounts(state);
+    const ownedCounts = getOwnedShortcutCounts(state, currentDay);
+    const filtered = isMySection
+      ? getFilteredOwnedItems(state, currentDay)
+      : getFilteredItems(state);
+
+    const activePageKey = isMySection ? 'ownedPage' : 'page';
     const totalSets = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    if (ui.page > totalSets) ui.page = totalSets;
-    if (ui.page < 1) ui.page = 1;
-    const startIdx = (ui.page - 1) * PAGE_SIZE;
+    if (ui[activePageKey] > totalSets) ui[activePageKey] = totalSets;
+    if (ui[activePageKey] < 1) ui[activePageKey] = 1;
+    const activePage = ui[activePageKey];
+    const startIdx = (activePage - 1) * PAGE_SIZE;
     const pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
 
-    const nextPageKey = `${ui.tab}|${ui.page}|${ui.search}|${ui.category}|${ui.sort}`;
+    const nextPageKey = isMySection
+      ? `my|${ui.ownedTab}|${activePage}|${ui.ownedSearch}|${ui.ownedCategory}|${ui.ownedSort}`
+      : `explore|${ui.tab}|${activePage}|${ui.search}|${ui.category}|${ui.sort}`;
     if (nextPageKey !== currentPageKey) {
       currentPageKey = nextPageKey;
       currentMaxUnlockedIdx = INITIAL_IMAGE_LOAD - 1;
@@ -1022,84 +1275,169 @@
     const slideCls = lastSlideDir === 'next' ? ' is-slide-next' : lastSlideDir === 'prev' ? ' is-slide-prev' : '';
     lastSlideDir = '';
 
-    const indiaPct = ((D.ACTIVE_INDIA_COUNT / D.TOTAL_SLOTS) * 100).toFixed(0);
-    const globalPct = ((D.ACTIVE_GLOBAL_COUNT / D.TOTAL_SLOTS) * 100).toFixed(0);
-
     const categories = ['all', ...D.CATEGORIES];
-    const locCounts = getLocationShortcutCounts();
     const isIndiaSelected = ui.tab === 'india' || ui.tab.startsWith('state:');
 
     const pagerActionsHtml = totalSets > 1 ? `
       <div class="re-page-actions">
-        <button type="button" class="btn btn-sm btn-secondary re-pager-btn" data-re-page="${ui.page - 1}" ${ui.page <= 1 ? 'disabled' : ''}>‹ Prev</button>
-        <span class="re-page-indicator tabular">${ui.page}/${totalSets}</span>
-        <button type="button" class="btn btn-sm btn-secondary re-pager-btn" data-re-page="${ui.page + 1}" ${ui.page >= totalSets ? 'disabled' : ''}>Next ›</button>
+        <button type="button" class="btn btn-sm btn-secondary re-pager-btn" data-re-page="${activePage - 1}" ${activePage <= 1 ? 'disabled' : ''}>‹ Prev</button>
+        <span class="re-page-indicator tabular">${activePage}/${totalSets}</span>
+        <button type="button" class="btn btn-sm btn-secondary re-pager-btn" data-re-page="${activePage + 1}" ${activePage >= totalSets ? 'disabled' : ''}>Next ›</button>
       </div>
     ` : '';
+
+    const exploreToolbarHtml = `
+      <section class="re-toolbar re-toolbar-compact">
+        <div class="re-seg-tabs re-seg-tabs-compact" role="tablist" aria-label="Explore shortcuts">
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'rare' ? ' active' : ''}" data-re-tab="rare">Rare (${locCounts.rareCount})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'vip' ? ' active' : ''}" data-re-tab="vip">VIP (${locCounts.vipCount})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'all' ? ' active' : ''}" data-re-tab="all">All (${locCounts.exploreTotal})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${isIndiaSelected ? ' active' : ''}" data-re-tab="india">India (${locCounts.indiaCount})</button>
+          ${TOP_GLOBAL_COUNTRIES.map((country) => {
+            const key = `country:${country}`;
+            const cnt = locCounts.countryCounts[country] || 0;
+            return `<button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === key ? ' active' : ''}" data-re-tab="${U.escapeHtml(key)}">${U.escapeHtml(country)} (${cnt})</button>`;
+          }).join('')}
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'country:__other__' ? ' active' : ''}" data-re-tab="country:__other__">Other (${locCounts.otherCountryCount})</button>
+        </div>
+
+        ${isIndiaSelected ? `
+          <div class="re-seg-tabs re-seg-tabs-compact re-state-strip" role="tablist" aria-label="Indian states">
+            <button type="button" class="re-seg-btn re-seg-btn-xs${ui.tab === 'india' ? ' active' : ''}" data-re-tab="india">All India (${locCounts.indiaCount})</button>
+            ${TOP_INDIA_STATES.map((st) => {
+              const key = `state:${st}`;
+              const cnt = locCounts.stateCounts[st] || 0;
+              return `<button type="button" class="re-seg-btn re-seg-btn-xs${ui.tab === key ? ' active' : ''}" data-re-tab="${U.escapeHtml(key)}">${U.escapeHtml(st)} (${cnt})</button>`;
+            }).join('')}
+            <button type="button" class="re-seg-btn re-seg-btn-xs${ui.tab === 'state:__other__' ? ' active' : ''}" data-re-tab="state:__other__">Other (${locCounts.otherIndiaCount})</button>
+          </div>
+        ` : ''}
+
+        <div class="re-controls-compact">
+          <input
+            type="search"
+            id="re-search-input"
+            class="input re-search re-input-sm"
+            placeholder="Search unowned city, name, #slot..."
+            value="${U.escapeHtml(ui.search)}"
+            aria-label="Search unowned real estate listings"
+          />
+          <select id="re-category-select" class="select re-select re-input-sm" aria-label="Filter by type">
+            ${categories.map((cat) => `<option value="${U.escapeHtml(cat)}"${ui.category === cat ? ' selected' : ''}>${cat === 'all' ? 'All Types (12)' : U.escapeHtml(cat)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="re-sort-row" role="group" aria-label="Sort explore properties">
+          ${SORT_OPTIONS.map((opt) => `<button type="button" class="re-sort-btn${ui.sort === opt.id ? ' active' : ''}" data-re-sort="${opt.id}">${opt.label}</button>`).join('')}
+          <span class="re-result-count tabular">${filtered.length.toLocaleString('en-US')} left</span>
+        </div>
+      </section>
+    `;
+
+    const myToolbarHtml = `
+      <section class="re-toolbar re-toolbar-compact">
+        <div class="re-seg-tabs re-seg-tabs-compact re-owned-tabs" role="tablist" aria-label="My property filters">
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'all' ? ' active' : ''}" data-re-owned-tab="all">All (${ownedCounts.all})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'rented' ? ' active' : ''}" data-re-owned-tab="rented">On Rent (${ownedCounts.rented})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'listed' ? ' active' : ''}" data-re-owned-tab="listed">Listed (${ownedCounts.listed})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'vacant' ? ' active' : ''}" data-re-owned-tab="vacant">Not Listed (${ownedCounts.vacant})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'rare' ? ' active' : ''}" data-re-owned-tab="rare">Rare (${ownedCounts.rare})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'vip' ? ' active' : ''}" data-re-owned-tab="vip">VIP (${ownedCounts.vip})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'india' ? ' active' : ''}" data-re-owned-tab="india">India (${ownedCounts.india})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'global' ? ' active' : ''}" data-re-owned-tab="global">Global (${ownedCounts.global})</button>
+        </div>
+
+        <div class="re-controls-compact">
+          <input
+            type="search"
+            id="re-owned-search-input"
+            class="input re-search re-input-sm"
+            placeholder="Search my properties..."
+            value="${U.escapeHtml(ui.ownedSearch)}"
+            aria-label="Search my properties"
+          />
+          <select id="re-owned-category-select" class="select re-select re-input-sm" aria-label="Filter owned by type">
+            ${categories.map((cat) => `<option value="${U.escapeHtml(cat)}"${ui.ownedCategory === cat ? ' selected' : ''}>${cat === 'all' ? 'All Types (12)' : U.escapeHtml(cat)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="re-sort-row" role="group" aria-label="Sort my properties">
+          ${OWNED_SORT_OPTIONS.map((opt) => `<button type="button" class="re-sort-btn${ui.ownedSort === opt.id ? ' active' : ''}" data-re-owned-sort="${opt.id}">${opt.label}</button>`).join('')}
+          <span class="re-result-count tabular">${filtered.length.toLocaleString('en-US')} owned</span>
+        </div>
+      </section>
+    `;
+
+    const emptyHtml = isMySection
+      ? (ownedCounts.all === 0
+        ? `
+          <div class="card re-empty">
+            <h3>No properties owned yet</h3>
+            <p class="text-secondary">Buy properties from Explore and they will move here to manage.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="re-go-explore">Go to Explore</button>
+          </div>
+        `
+        : `
+          <div class="card re-empty">
+            <h3>No matching owned properties</h3>
+            <p class="text-secondary">Try switching your status filter or clearing the search box.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="re-reset-owned-filters">Show All Owned</button>
+          </div>
+        `)
+      : (locCounts.exploreTotal === 0
+        ? `
+          <div class="card re-empty">
+            <h3>You own all 1,000 properties</h3>
+            <p class="text-secondary">Every slot has moved into My Property.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="re-go-my">Open My Property</button>
+          </div>
+        `
+        : `
+          <div class="card re-empty">
+            <h3>No unowned slots left here</h3>
+            <p class="text-secondary">Try clearing your search or choosing another Explore shortcut.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="re-reset-filters">Reset Filters</button>
+          </div>
+        `);
 
     container.innerHTML = `
       <div class="stack-sm re-shell">
         <section class="re-hero re-hero-compact card">
-          <div class="re-hero-left">
-            <span class="re-stat-label">Owned Value</span>
-            <div class="re-hero-val-row tabular">
-              <strong class="re-stat-value">${U.formatSmartMoney(stats.portfolioValue)}</strong>
-              <span class="re-hero-pill">${stats.ownedCount} owned · +4%/month (30 game days)</span>
+          <div class="re-hero-balances">
+            <div class="re-hero-left">
+              <span class="re-stat-label">Owned Value</span>
+              <div class="re-hero-val-row tabular">
+                <strong class="re-stat-value">${U.formatSmartMoney(stats.portfolioValue)}</strong>
+                <span class="re-hero-pill">${stats.ownedCount} owned · +4%/month (30 game days)</span>
+              </div>
+            </div>
+            <div class="re-hero-rem">
+              <span class="re-stat-label re-rem-label">REM Balance</span>
+              <div class="re-hero-val-row tabular">
+                <strong class="re-stat-value text-amber">${U.formatRem(stats.remBalance)}</strong>
+                <span class="re-hero-rem-note">Rent · Rare Only</span>
+              </div>
             </div>
           </div>
           ${stats.pendingRent >= 1 ? `
-            <button type="button" class="btn btn-primary btn-sm" id="re-collect-all-btn">
-              ${U.icon('wallet')} Collect ${U.formatSmartMoney(stats.pendingRent)}
+            <button type="button" class="btn btn-rem btn-sm" id="re-collect-all-btn">
+              Collect ${U.formatRem(stats.pendingRent)}
             </button>
           ` : ''}
         </section>
 
-        <section class="re-toolbar re-toolbar-compact">
-          <div class="re-seg-tabs re-seg-tabs-compact" role="tablist" aria-label="Primary shortcuts">
-            <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'rare' ? ' active' : ''}" data-re-tab="rare">Rare (${D.RARE_COUNT})</button>
-            <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'vip' ? ' active' : ''}" data-re-tab="vip">VIP (${D.VIP_COUNT})</button>
-            <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'owned' ? ' active' : ''}" data-re-tab="owned">Owned (${stats.ownedCount})</button>
-            <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'all' ? ' active' : ''}" data-re-tab="all">All</button>
-            <button type="button" class="re-seg-btn re-seg-btn-sm${isIndiaSelected ? ' active' : ''}" data-re-tab="india">India (${D.ACTIVE_INDIA_COUNT})</button>
-            ${TOP_GLOBAL_COUNTRIES.map((country) => {
-              const key = `country:${country}`;
-              const cnt = locCounts.countryCounts[country] || 0;
-              return `<button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === key ? ' active' : ''}" data-re-tab="${U.escapeHtml(key)}">${U.escapeHtml(country)} (${cnt})</button>`;
-            }).join('')}
-            <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'country:__other__' ? ' active' : ''}" data-re-tab="country:__other__">Other (${locCounts.otherCountryCount})</button>
-          </div>
+        <nav class="re-section-switch" role="tablist" aria-label="Real Estate sections">
+          <button type="button" class="re-section-btn${!isMySection ? ' active' : ''}" data-re-section="explore" role="tab" aria-selected="${!isMySection}">
+            <span>Explore</span>
+            <span class="re-section-count tabular">${locCounts.exploreTotal.toLocaleString('en-US')}</span>
+          </button>
+          <button type="button" class="re-section-btn${isMySection ? ' active' : ''}" data-re-section="my" role="tab" aria-selected="${isMySection}">
+            <span>My Property</span>
+            <span class="re-section-count tabular">${ownedCounts.all.toLocaleString('en-US')}</span>
+          </button>
+        </nav>
 
-          ${isIndiaSelected ? `
-            <div class="re-seg-tabs re-seg-tabs-compact re-state-strip" role="tablist" aria-label="Indian states">
-              <button type="button" class="re-seg-btn re-seg-btn-xs${ui.tab === 'india' ? ' active' : ''}" data-re-tab="india">All India (${D.ACTIVE_INDIA_COUNT})</button>
-              ${TOP_INDIA_STATES.map((st) => {
-                const key = `state:${st}`;
-                const cnt = locCounts.stateCounts[st] || 0;
-                return `<button type="button" class="re-seg-btn re-seg-btn-xs${ui.tab === key ? ' active' : ''}" data-re-tab="${U.escapeHtml(key)}">${U.escapeHtml(st)} (${cnt})</button>`;
-              }).join('')}
-              <button type="button" class="re-seg-btn re-seg-btn-xs${ui.tab === 'state:__other__' ? ' active' : ''}" data-re-tab="state:__other__">Other (${locCounts.otherIndiaCount})</button>
-            </div>
-          ` : ''}
-
-          <div class="re-controls-compact">
-            <input
-              type="search"
-              id="re-search-input"
-              class="input re-search re-input-sm"
-              placeholder="Search city, name, #slot..."
-              value="${U.escapeHtml(ui.search)}"
-              aria-label="Search real estate listings"
-            />
-            <select id="re-category-select" class="select re-select re-input-sm" aria-label="Filter by type">
-              ${categories.map((cat) => `<option value="${U.escapeHtml(cat)}"${ui.category === cat ? ' selected' : ''}>${cat === 'all' ? 'All Types (12)' : U.escapeHtml(cat)}</option>`).join('')}
-            </select>
-          </div>
-
-          <div class="re-sort-row" role="group" aria-label="Sort properties">
-            ${SORT_OPTIONS.map((opt) => `<button type="button" class="re-sort-btn${ui.sort === opt.id ? ' active' : ''}" data-re-sort="${opt.id}">${opt.label}</button>`).join('')}
-            <span class="re-result-count tabular">${filtered.length.toLocaleString('en-US')} found</span>
-          </div>
-        </section>
+        ${isMySection ? myToolbarHtml : exploreToolbarHtml}
 
         ${totalSets > 1 ? `
           <div class="re-pager-bar tabular">
@@ -1109,15 +1447,9 @@
         ` : ''}
 
         <div id="re-swipe-zone" class="re-swipe-zone">
-          ${pageItems.length === 0 ? `
-            <div class="card re-empty">
-              <h3>${ui.tab === 'owned' ? 'No properties owned yet' : 'No matching slots found'}</h3>
-              <p class="text-secondary">${ui.tab === 'owned' ? 'Start from $100K apartments & plots and grow +4% every game month.' : 'Try clearing your search query or switching shortcuts.'}</p>
-              <button type="button" class="btn btn-primary btn-sm" id="re-reset-filters">${ui.tab === 'owned' ? 'Browse Rare' : 'Reset Filters'}</button>
-            </div>
-          ` : `
+          ${pageItems.length === 0 ? emptyHtml : `
             <div class="re-grid${slideCls}">
-              ${pageItems.map((prop, idx) => renderCard(prop, re.owned[prop.id] || null, state.cash, idx, currentDay)).join('')}
+              ${pageItems.map((prop, idx) => renderCard(prop, re.owned[prop.id] || null, state, idx, currentDay)).join('')}
             </div>
           `}
         </div>
@@ -1140,6 +1472,17 @@
       collectBtn.addEventListener('click', () => collectAllRent(app));
     }
 
+    container.querySelectorAll('[data-re-section]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextSec = btn.getAttribute('data-re-section');
+        if (nextSec && nextSec !== ui.section) {
+          ui.section = nextSec;
+          render(app);
+          window.scrollTo(0, 0);
+        }
+      });
+    });
+
     container.querySelectorAll('[data-re-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.tab = btn.getAttribute('data-re-tab');
@@ -1152,6 +1495,22 @@
       btn.addEventListener('click', () => {
         ui.sort = btn.getAttribute('data-re-sort');
         ui.page = 1;
+        render(app);
+      });
+    });
+
+    container.querySelectorAll('[data-re-owned-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.ownedTab = btn.getAttribute('data-re-owned-tab');
+        ui.ownedPage = 1;
+        render(app);
+      });
+    });
+
+    container.querySelectorAll('[data-re-owned-sort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.ownedSort = btn.getAttribute('data-re-owned-sort');
+        ui.ownedPage = 1;
         render(app);
       });
     });
@@ -1171,11 +1530,35 @@
       });
     }
 
+    const ownedSearchInput = container.querySelector('#re-owned-search-input');
+    if (ownedSearchInput) {
+      ownedSearchInput.addEventListener('input', (e) => {
+        ui.ownedSearch = e.target.value;
+        ui.ownedPage = 1;
+        const pos = e.target.selectionStart;
+        render(app);
+        const ref = document.getElementById('re-owned-search-input');
+        if (ref) {
+          ref.focus();
+          try { ref.setSelectionRange(pos, pos); } catch (_) {}
+        }
+      });
+    }
+
     const catSelect = container.querySelector('#re-category-select');
     if (catSelect) {
       catSelect.addEventListener('change', (e) => {
         ui.category = e.target.value;
         ui.page = 1;
+        render(app);
+      });
+    }
+
+    const ownedCatSelect = container.querySelector('#re-owned-category-select');
+    if (ownedCatSelect) {
+      ownedCatSelect.addEventListener('change', (e) => {
+        ui.ownedCategory = e.target.value;
+        ui.ownedPage = 1;
         render(app);
       });
     }
@@ -1192,12 +1575,40 @@
       });
     }
 
+    const resetOwnedBtn = container.querySelector('#re-reset-owned-filters');
+    if (resetOwnedBtn) {
+      resetOwnedBtn.addEventListener('click', () => {
+        ui.ownedTab = 'all';
+        ui.ownedSearch = '';
+        ui.ownedCategory = 'all';
+        ui.ownedSort = 'value_desc';
+        ui.ownedPage = 1;
+        render(app);
+      });
+    }
+
+    const goExploreBtn = container.querySelector('#re-go-explore');
+    if (goExploreBtn) {
+      goExploreBtn.addEventListener('click', () => {
+        ui.section = 'explore';
+        render(app);
+      });
+    }
+
+    const goMyBtn = container.querySelector('#re-go-my');
+    if (goMyBtn) {
+      goMyBtn.addEventListener('click', () => {
+        ui.section = 'my';
+        render(app);
+      });
+    }
+
     container.querySelectorAll('[data-re-page]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextPage = Number(btn.getAttribute('data-re-page'));
         if (nextPage >= 1 && nextPage <= totalSets) {
-          lastSlideDir = nextPage > ui.page ? 'next' : 'prev';
-          ui.page = nextPage;
+          lastSlideDir = nextPage > ui[activePageKey] ? 'next' : 'prev';
+          ui[activePageKey] = nextPage;
           render(app);
           window.scrollTo(0, 0);
         }

@@ -41,14 +41,20 @@
     const filtered = state.ledger.filter((e) => activeFilter === 'all' || e.type === activeFilter).slice(0, 40);
     const ledgerRows = filtered.length === 0
       ? `<tr><td colspan="4" class="empty-state">No transactions match this filter yet.</td></tr>`
-      : filtered.map((e) => `
+      : filtered.map((e) => {
+          const isRem = e.currency === 'rem';
+          const amtText = isRem ? U.formatRem(e.amount, true) : U.formatMoney(e.amount, true);
+          const amtClass = e.amount >= 0 ? (isRem ? 'text-amber' : 'text-green') : 'text-red';
+          const tagClass = isRem ? 'tag-amber' : (e.type === 'task' ? 'tag-purple' : 'tag-blue');
+          return `
           <tr>
             <td class="mono text-muted" style="white-space:nowrap;font-size:11.5px;">${U.formatTime(e.t)}</td>
-            <td><span class="tag ${e.type === 'task' ? 'tag-purple' : 'tag-blue'}">${e.type}</span></td>
+            <td><span class="tag ${tagClass}">${isRem ? 'REM' : e.type}</span></td>
             <td><strong>${U.escapeHtml(e.title)}</strong><div class="text-muted" style="font-size:11.5px;">${U.escapeHtml(e.detail)}</div></td>
-            <td class="num ${e.amount >= 0 ? 'text-green' : 'text-red'}"><strong>${U.formatMoney(e.amount, true)}</strong></td>
+            <td class="num ${amtClass}"><strong>${amtText}</strong></td>
           </tr>
-        `).join('');
+        `;
+        }).join('');
 
     container.innerHTML = `
       <div class="stack-lg">

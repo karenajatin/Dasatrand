@@ -362,6 +362,29 @@
 .cash-float.pos { color: var(--green-300); text-shadow: 0 2px 12px rgba(16, 185, 129, 0.7); }
 .cash-float.neg { color: var(--red-400); text-shadow: 0 2px 12px rgba(244, 63, 94, 0.6); }
 
+.rem-pill {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(20, 16, 10, 0.96));
+  border-color: rgba(245, 158, 11, 0.48);
+  box-shadow: var(--sheen-top), 0 0 20px rgba(245, 158, 11, 0.12);
+}
+.rem-pill .rem-coin-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fcd34d, #d97706);
+  color: #1c1203;
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.rem-pill strong { color: #fcd34d; font-size: 14px; font-weight: 800; }
+.rem-float.pos { color: #fcd34d; text-shadow: 0 2px 12px rgba(245, 158, 11, 0.75); }
+.rem-float.neg { color: var(--red-400); text-shadow: 0 2px 12px rgba(244, 63, 94, 0.6); }
+
 /* Content Area */
 .main-content {
   flex: 1;
@@ -444,6 +467,9 @@
   .page-heading p { display: none; }
   .cash-pill { padding: 5px 11px; box-shadow: none; }
   .cash-pill .pill-meta { display: none; }
+  .rem-pill { padding: 5px 9px; box-shadow: none; }
+  .rem-pill .pill-meta { display: none; }
+  .rem-pill strong { font-size: 12.5px; }
   .stack-lg { gap: 14px; }
   .stack-md { gap: 10px; }
 }

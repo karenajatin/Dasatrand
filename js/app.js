@@ -714,6 +714,9 @@
       const cashEl = document.getElementById('header-cash');
       if (cashEl) cashEl.textContent = U.formatMoney(s.cash);
 
+      const remEl = document.getElementById('header-rem');
+      if (remEl) remEl.textContent = U.formatRem(s.rem || 0);
+
       const dayPill = document.getElementById('header-day-pill');
       const dayEl = document.getElementById('header-day');
       const profBtn = document.getElementById('header-profile-btn');
