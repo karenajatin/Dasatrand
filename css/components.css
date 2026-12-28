@@ -1977,8 +1977,10 @@ body.reduce-motion .progress-fill.live-flow {
 }
 
 .re-hero-compact .re-stat-value {
-  font-size: 21px;
-  line-height: 1.15;
+  font-size: 20px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .re-hero-pill {
