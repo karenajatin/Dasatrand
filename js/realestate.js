@@ -144,9 +144,6 @@
     if (!Number.isFinite(Number(state.realEstate.leaseTotalDays)) || state.realEstate.leaseTotalDays < 0) {
       state.realEstate.leaseTotalDays = 0;
     }
-    if (!Number.isFinite(Number(state.realEstate.lastAutoCollectDay)) || state.realEstate.lastAutoCollectDay < 0) {
-      state.realEstate.lastAutoCollectDay = 0;
-    }
     return state.realEstate;
   }
 
@@ -285,7 +282,7 @@
       portfolioValue,
       rarePortfolioValue,
       remBalance: Math.round(Number(state.rem) || 0),
-      pendingRent,
+      pendingRent: 0,
       activeLeases,
       listedCount,
       leaseCount,
@@ -307,36 +304,37 @@
     const currentDay = getCurrentGameDay(app.state);
     const secondsPerDay = (C.MS_PER_GAME_DAY || 600000) / 1000;
     const dayFraction = Math.min(30, elapsedSec / secondsPerDay);
-    let changed = false;
+    let structuralChanged = false;
+    let remAddedTotal = 0;
+    let remPropCount = 0;
 
     ids.forEach((id) => {
       const prop = D.PROPERTY_MAP.get(id);
       const entry = re.owned[id];
       if (!prop || !entry || prop.status !== 'active') return;
 
+      let propEarnedNow = 0;
+
       // Track monthly appreciation transition so UI refreshes when +4% kicks in
       const monthsNow = Math.floor(Math.max(0, currentDay - (Number(entry.boughtDay) || currentDay)) / GAME_DAYS_PER_MONTH);
       if (entry._lastMonthSeen !== monthsNow) {
         entry._lastMonthSeen = monthsNow;
-        changed = true;
+        structuralChanged = true;
       }
 
-      // Accrue rent ONLY when an active random tenant lease is running
+      // Stream rent live every second directly into REM when a lease is active
       if (isLeaseActive(entry, currentDay)) {
-        const before = Math.floor(Number(entry.accruedRent) || 0);
         const daysLeft = Math.max(0, Number(entry.rentedUntilDay) - currentDay);
         const billableFraction = Math.min(dayFraction, daysLeft);
         if (billableFraction > 0) {
           const gain = getEffectiveLeaseRentPerDay(prop, entry, currentDay) * billableFraction;
           entry.accruedRent = (Number(entry.accruedRent) || 0) + gain;
-          const after = Math.floor(entry.accruedRent);
-          if (after > before) changed = true;
         }
       } else if (entry.rentedUntilDay && currentDay >= entry.rentedUntilDay) {
         // Lease finished cleanly
         entry.rentedUntilDay = 0;
         entry.leaseDurationDays = 0;
-        changed = true;
+        structuralChanged = true;
       }
 
       // If listed for rent and currently vacant, roll 5% chance once per new game day
@@ -361,55 +359,56 @@
               }
             }
           }
-          changed = true;
+          structuralChanged = true;
+        }
+      }
+
+      // Flush every whole REM unit immediately (including any legacy accruedRent from old saves)
+      const whole = Math.floor(Number(entry.accruedRent) || 0);
+      if (whole >= 1) {
+        entry.accruedRent = Math.max(0, entry.accruedRent - whole);
+        entry.totalRentEarned = (Number(entry.totalRentEarned) || 0) + whole;
+        propEarnedNow = whole;
+        remAddedTotal += whole;
+        remPropCount += 1;
+      }
+
+      if (propEarnedNow > 0 && typeof document !== 'undefined') {
+        const earnedEl = document.getElementById('re-modal-earned');
+        if (earnedEl && earnedEl.getAttribute('data-prop-id') === id) {
+          earnedEl.textContent = `Earned: ${U.formatRem(entry.totalRentEarned || 0)}`;
         }
       }
     });
 
-    // Auto-collect all accrued REM rent once every new game day (10 real minutes)
-    const lastAutoDay = Math.floor(Number(re.lastAutoCollectDay) || 0);
-    if (currentDay > lastAutoDay) {
-      const autoCollected = collectAllRentInternal(app.state, re, 'Auto Rent Collected');
-      re.lastAutoCollectDay = currentDay;
-      if (autoCollected.collected > 0) {
-        if (U.showRemFloat) U.showRemFloat(autoCollected.collected);
-        if (U.showToast) U.showToast(`Auto-collected ${U.formatRem(autoCollected.collected)}`, 'success');
-        changed = true;
+    if (remAddedTotal > 0) {
+      app.state.rem = C.roundMoney((Number(app.state.rem) || 0) + remAddedTotal);
+      re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + remAddedTotal);
+
+      // Keep ledger clean: only log offline catch-up batches (>= 30s elapsed)
+      if (elapsedSec >= 30) {
+        S.addLedgerEntry(
+          app.state,
+          'task',
+          'Live Lease Rent',
+          `${remPropCount} propert${remPropCount === 1 ? 'y' : 'ies'}`,
+          remAddedTotal,
+          'rem'
+        );
+        S.recordHistorySnapshot(app.state, false);
+        if (U.showRemFloat) U.showRemFloat(remAddedTotal);
+        structuralChanged = true;
+      }
+
+      // Update top header & hero REM counters live every second without flickering/resetting scroll
+      if (typeof app.updateHud === 'function') app.updateHud();
+      if (typeof document !== 'undefined') {
+        const heroRemEl = document.getElementById('re-hero-rem-value');
+        if (heroRemEl) heroRemEl.textContent = U.formatRem(Math.round(Number(app.state.rem) || 0));
       }
     }
 
-    return changed;
-  }
-
-  function collectAllRentInternal(state, re, ledgerTitle) {
-    let collected = 0;
-    let propCount = 0;
-
-    Object.keys(re.owned).forEach((id) => {
-      const entry = re.owned[id];
-      const whole = Math.floor(Number(entry && entry.accruedRent) || 0);
-      if (whole >= 1) {
-        entry.accruedRent = Math.max(0, entry.accruedRent - whole);
-        entry.totalRentEarned = (Number(entry.totalRentEarned) || 0) + whole;
-        collected += whole;
-        propCount += 1;
-      }
-    });
-
-    if (collected <= 0) return { collected: 0, propCount: 0 };
-
-    state.rem = C.roundMoney((Number(state.rem) || 0) + collected);
-    re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + collected);
-    S.addLedgerEntry(
-      state,
-      'task',
-      ledgerTitle || 'Lease Rent Collected',
-      `${propCount} propert${propCount === 1 ? 'y' : 'ies'}`,
-      collected,
-      'rem'
-    );
-    S.recordHistorySnapshot(state, false);
-    return { collected, propCount };
+    return structuralChanged;
   }
 
   function offerAllForRent(app) {
@@ -506,35 +505,6 @@
 
     app.onStateChanged();
     return { ok: true, listed: true, wonDays };
-  }
-
-  function collectAllRent(app) {
-    const state = app.state;
-    const re = ensureRealEstate(state);
-    let collected = 0;
-    let propCount = 0;
-
-    Object.keys(re.owned).forEach((id) => {
-      const entry = re.owned[id];
-      const whole = Math.floor(Number(entry && entry.accruedRent) || 0);
-      if (whole >= 1) {
-        entry.accruedRent = Math.max(0, entry.accruedRent - whole);
-        entry.totalRentEarned = (Number(entry.totalRentEarned) || 0) + whole;
-        collected += whole;
-        propCount += 1;
-      }
-    });
-
-    if (collected <= 0) return;
-
-    state.rem = C.roundMoney((Number(state.rem) || 0) + collected);
-    re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + collected);
-    S.addLedgerEntry(state, 'task', 'Lease Rent Collected', `${propCount} propert${propCount === 1 ? 'y' : 'ies'}`, collected, 'rem');
-    S.recordHistorySnapshot(state, false);
-    U.playSound('sale');
-    if (U.showRemFloat) U.showRemFloat(collected);
-    else U.showCashFloat(collected);
-    app.onStateChanged();
   }
 
   function buyProperty(app, propId) {
@@ -1123,10 +1093,9 @@
               <div class="re-owned-row">
                 <div>
                   <div class="form-label">Tenant Lease (REM Rent · 5% of Value)</div>
-                  <div class="form-hint tabular">${activeLease ? `Earned so far: ${U.formatRem(entry.totalRentEarned || 0)}` : `Potential rent: ${U.formatRem(leaseRent)}/day`}</div>
+                  <div class="form-hint tabular" id="re-modal-earned" data-prop-id="${U.escapeHtml(prop.id)}">${activeLease ? `Earned: ${U.formatRem(entry.totalRentEarned || 0)}` : `Potential rent: ${U.formatRem(leaseRent)}/day`}</div>
                 </div>
                 <div class="btn-row">
-                  ${pending >= 1 ? `<button type="button" class="btn btn-primary btn-sm" id="re-modal-collect">Collect ${U.formatRem(pending)}</button>` : ''}
                   ${activeLease ? '' : `<button type="button" class="btn btn-sm ${entry.listedForRent ? 'btn-secondary' : 'btn-primary'}" id="re-modal-toggle-rent">${entry.listedForRent ? 'Stop Listing' : 'Offer for Rent'}</button>`}
                 </div>
               </div>
@@ -1191,15 +1160,6 @@
       });
     }
 
-    const collectBtn = backdrop.querySelector('#re-modal-collect');
-    if (collectBtn) {
-      collectBtn.addEventListener('click', () => {
-        collectAllRent(app);
-        close();
-        openPropertyModal(app, propId);
-      });
-    }
-
     const toggleRentBtn = backdrop.querySelector('#re-modal-toggle-rent');
     if (toggleRentBtn) {
       toggleRentBtn.addEventListener('click', () => {
@@ -1255,10 +1215,7 @@
       : (canAfford ? 'Affordable' : `${prop.sqft.toLocaleString('en-US')} sq ft`);
     let statusClass = rare ? 'text-amber' : (canAfford ? 'text-secondary' : 'text-muted');
     if (entry) {
-      if (pending >= 1) {
-        statusText = `+${U.formatRem(pending)}`;
-        statusClass = 'text-amber';
-      } else if (activeLease) {
+      if (activeLease) {
         statusText = `Rented · ${leaseDaysLeft}d`;
         statusClass = 'text-green';
       } else if (entry.listedForRent) {
@@ -1519,7 +1476,7 @@
                 </button>
               ` : ''}
             </div>
-            <span class="re-auto-badge tabular">Auto: 10m</span>
+            <span class="re-auto-badge tabular">Live · /sec</span>
           </div>
         ` : ''}
       </section>
@@ -1571,16 +1528,11 @@
             <div class="re-hero-rem">
               <span class="re-stat-label re-rem-label">REM Balance</span>
               <div class="re-hero-val-row tabular">
-                <strong class="re-stat-value text-amber">${U.formatRem(stats.remBalance)}</strong>
+                <strong class="re-stat-value text-amber" id="re-hero-rem-value">${U.formatRem(stats.remBalance)}</strong>
                 <span class="re-hero-rem-note">Rent · Rare Only</span>
               </div>
             </div>
           </div>
-          ${stats.pendingRent >= 1 ? `
-            <button type="button" class="btn btn-rem btn-sm" id="re-collect-all-btn">
-              Collect ${U.formatRem(stats.pendingRent)}
-            </button>
-          ` : ''}
         </section>
 
         <nav class="re-section-switch" role="tablist" aria-label="Real Estate sections">
@@ -1623,11 +1575,6 @@
     preventImageZoom(container);
     setupScrollLazyLoader(container);
     setupSwipePager(container.querySelector('#re-swipe-zone'), totalSets, app);
-
-    const collectBtn = container.querySelector('#re-collect-all-btn');
-    if (collectBtn) {
-      collectBtn.addEventListener('click', () => collectAllRent(app));
-    }
 
     const offerAllBtn = container.querySelector('#re-offer-all-btn');
     if (offerAllBtn) {
@@ -1816,7 +1763,6 @@
     toggleRentListing,
     offerAllForRent,
     stopAllListings,
-    collectAllRent,
     buyProperty,
     upgradeProperty,
     sellProperty,
