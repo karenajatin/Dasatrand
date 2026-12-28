@@ -144,6 +144,9 @@
     if (!Number.isFinite(Number(state.realEstate.leaseTotalDays)) || state.realEstate.leaseTotalDays < 0) {
       state.realEstate.leaseTotalDays = 0;
     }
+    if (!Number.isFinite(Number(state.realEstate.lastAutoCollectDay)) || state.realEstate.lastAutoCollectDay < 0) {
+      state.realEstate.lastAutoCollectDay = 0;
+    }
     return state.realEstate;
   }
 
@@ -363,7 +366,110 @@
       }
     });
 
+    // Auto-collect all accrued REM rent once every new game day (10 real minutes)
+    const lastAutoDay = Math.floor(Number(re.lastAutoCollectDay) || 0);
+    if (currentDay > lastAutoDay) {
+      const autoCollected = collectAllRentInternal(app.state, re, 'Auto Rent Collected');
+      re.lastAutoCollectDay = currentDay;
+      if (autoCollected.collected > 0) {
+        if (U.showRemFloat) U.showRemFloat(autoCollected.collected);
+        if (U.showToast) U.showToast(`Auto-collected ${U.formatRem(autoCollected.collected)}`, 'success');
+        changed = true;
+      }
+    }
+
     return changed;
+  }
+
+  function collectAllRentInternal(state, re, ledgerTitle) {
+    let collected = 0;
+    let propCount = 0;
+
+    Object.keys(re.owned).forEach((id) => {
+      const entry = re.owned[id];
+      const whole = Math.floor(Number(entry && entry.accruedRent) || 0);
+      if (whole >= 1) {
+        entry.accruedRent = Math.max(0, entry.accruedRent - whole);
+        entry.totalRentEarned = (Number(entry.totalRentEarned) || 0) + whole;
+        collected += whole;
+        propCount += 1;
+      }
+    });
+
+    if (collected <= 0) return { collected: 0, propCount: 0 };
+
+    state.rem = C.roundMoney((Number(state.rem) || 0) + collected);
+    re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + collected);
+    S.addLedgerEntry(
+      state,
+      'task',
+      ledgerTitle || 'Lease Rent Collected',
+      `${propCount} propert${propCount === 1 ? 'y' : 'ies'}`,
+      collected,
+      'rem'
+    );
+    S.recordHistorySnapshot(state, false);
+    return { collected, propCount };
+  }
+
+  function offerAllForRent(app) {
+    const state = app.state;
+    const re = ensureRealEstate(state);
+    const currentDay = getCurrentGameDay(state);
+    let listedAdded = 0;
+    let rentedNow = 0;
+
+    Object.keys(re.owned).forEach((id) => {
+      const prop = D.PROPERTY_MAP.get(id);
+      const entry = re.owned[id];
+      if (!prop || !entry || prop.status !== 'active') return;
+      if (isLeaseActive(entry, currentDay) || entry.listedForRent) return;
+
+      entry.listedForRent = true;
+      listedAdded += 1;
+      const lastRoll = Math.floor(Number(entry.lastRentRollDay) || 0);
+      if (currentDay > lastRoll) {
+        const wonDays = rollTenantLease(re, entry, currentDay);
+        if (wonDays > 0) rentedNow += 1;
+      }
+    });
+
+    if (listedAdded === 0) {
+      if (U.showToast) U.showToast('All vacant properties are already listed for rent.', 'info');
+      return { listedAdded: 0, rentedNow: 0 };
+    }
+
+    U.playSound(rentedNow > 0 ? 'success' : 'click');
+    if (U.showToast) {
+      U.showToast(
+        rentedNow > 0
+          ? `Listed ${listedAdded} propert${listedAdded === 1 ? 'y' : 'ies'} (${rentedNow} rented now!)`
+          : `Listed ${listedAdded} propert${listedAdded === 1 ? 'y' : 'ies'} for rent.`,
+        rentedNow > 0 ? 'success' : 'info'
+      );
+    }
+    app.onStateChanged();
+    return { listedAdded, rentedNow };
+  }
+
+  function stopAllListings(app) {
+    const state = app.state;
+    const re = ensureRealEstate(state);
+    const currentDay = getCurrentGameDay(state);
+    let stopped = 0;
+
+    Object.keys(re.owned).forEach((id) => {
+      const entry = re.owned[id];
+      if (!entry || isLeaseActive(entry, currentDay) || !entry.listedForRent) return;
+      entry.listedForRent = false;
+      stopped += 1;
+    });
+
+    if (stopped === 0) return 0;
+    U.playSound('click');
+    if (U.showToast) U.showToast(`Stopped ${stopped} rent listing${stopped === 1 ? '' : 's'}.`, 'info');
+    app.onStateChanged();
+    return stopped;
   }
 
   function toggleRentListing(app, propId) {
@@ -1142,6 +1248,7 @@
     const activeLease = entry ? isLeaseActive(entry, currentDay) : false;
     const pending = entry ? Math.floor(Number(entry.accruedRent) || 0) : 0;
     const leaseDaysLeft = activeLease ? Math.max(0, Number(entry.rentedUntilDay) - currentDay) : 0;
+    const leaseRent = entry ? getEffectiveLeaseRentPerDay(prop, entry, currentDay) : 0;
 
     let statusText = rare
       ? (canAfford ? 'REM Ready' : 'REM Only')
@@ -1149,19 +1256,16 @@
     let statusClass = rare ? 'text-amber' : (canAfford ? 'text-secondary' : 'text-muted');
     if (entry) {
       if (pending >= 1) {
-        statusText = `+${U.formatRem(pending)} ready`;
+        statusText = `+${U.formatRem(pending)}`;
         statusClass = 'text-amber';
       } else if (activeLease) {
-        statusText = `Rented · ${leaseDaysLeft}d left`;
+        statusText = `Rented · ${leaseDaysLeft}d`;
         statusClass = 'text-green';
       } else if (entry.listedForRent) {
-        statusText = 'Listed (5% chance)';
-        statusClass = 'text-secondary';
-      } else if (appInfo.gain > 0) {
-        statusText = `+${appInfo.gainPct}% value`;
-        statusClass = 'text-green';
+        statusText = 'Listed';
+        statusClass = 'text-amber';
       } else {
-        statusText = `Lv ${entry.level} · Owned`;
+        statusText = 'Vacant';
         statusClass = 'text-muted';
       }
     }
@@ -1169,9 +1273,46 @@
     const displayVal = entry ? appInfo.currentValue : prop.price;
     const formattedVal = formatPropertyMoney(prop, displayVal);
     const isLongVal = formattedVal.length > 15;
+    const formattedRent = entry ? U.formatRem(leaseRent) : '';
+    const isLongRent = formattedRent.length > 15;
+
+    if (entry) {
+      return `
+        <article class="re-card${tierClass} re-card-owned" data-re-open="${U.escapeHtml(prop.id)}" data-re-card-idx="${cardIdx}" tabindex="0" role="button" aria-label="View ${U.escapeHtml(prop.name)}">
+          ${renderMediaMarkup(prop, { cardIdx })}
+          <div class="re-card-body re-card-body-compact">
+            <div class="re-card-kicker">
+              <span>${U.escapeHtml(kickerRegion)}</span>
+              <span aria-hidden="true">·</span>
+              <span class="tabular">Lv ${entry.level}</span>
+            </div>
+            <h3 class="re-card-title">${U.escapeHtml(prop.name)}</h3>
+            <div class="re-card-metrics re-card-metrics-compact tabular">
+              <div style="min-width:0;">
+                <span class="re-metric-lbl">Value</span>
+                <strong class="re-metric-val${isLongVal ? ' is-long-val' : ''}${rare ? ' is-rem' : ''}">${formattedVal}</strong>
+              </div>
+              <div style="min-width:0;">
+                <span class="re-metric-lbl">Rent / day</span>
+                <strong class="re-metric-val is-rem${isLongRent ? ' is-long-val' : ''}">${formattedRent}</strong>
+              </div>
+            </div>
+            <div class="re-card-foot">
+              <span class="tabular ${statusClass}">${statusText}</span>
+              <button
+                type="button"
+                class="btn btn-sm btn-secondary"
+                data-re-action="open"
+                data-re-id="${U.escapeHtml(prop.id)}"
+              >Manage</button>
+            </div>
+          </div>
+        </article>
+      `;
+    }
 
     return `
-      <article class="re-card${tierClass}${entry ? ' re-card-owned' : ''}" data-re-open="${U.escapeHtml(prop.id)}" data-re-card-idx="${cardIdx}" tabindex="0" role="button" aria-label="View ${U.escapeHtml(prop.name)}">
+      <article class="re-card${tierClass}" data-re-open="${U.escapeHtml(prop.id)}" data-re-card-idx="${cardIdx}" tabindex="0" role="button" aria-label="View ${U.escapeHtml(prop.name)}">
         ${renderMediaMarkup(prop, { cardIdx })}
         <div class="re-card-body">
           <div class="re-card-kicker">
@@ -1183,7 +1324,7 @@
           <div class="re-card-sub">${U.escapeHtml(prop.landmark)}</div>
           <div class="re-card-metrics re-card-metrics-solo tabular">
             <div style="min-width:0;width:100%;">
-              <span class="re-metric-lbl">${entry ? (rare ? 'Current Value (REM)' : 'Current Value') : (rare ? 'Price (REM Only)' : 'Price')}</span>
+              <span class="re-metric-lbl">Price</span>
               <strong class="re-metric-val${isLongVal ? ' is-long-val' : ''}${rare ? ' is-rem' : ''}">${formattedVal}</strong>
             </div>
           </div>
@@ -1191,11 +1332,11 @@
             <span class="tabular ${statusClass}">${statusText}</span>
             <button
               type="button"
-              class="btn btn-sm ${entry ? 'btn-secondary' : canAfford ? (rare ? 'btn-rem' : 'btn-primary') : 'btn-secondary'}"
-              data-re-action="${entry ? 'open' : 'buy'}"
+              class="btn btn-sm ${canAfford ? (rare ? 'btn-rem' : 'btn-primary') : 'btn-secondary'}"
+              data-re-action="buy"
               data-re-id="${U.escapeHtml(prop.id)}"
-              ${!entry && !canAfford ? 'disabled' : ''}
-            >${entry ? 'Manage' : (rare ? 'Buy REM' : 'Buy')}</button>
+              ${!canAfford ? 'disabled' : ''}
+            >${rare ? 'Buy REM' : 'Buy'}</button>
           </div>
         </div>
       </article>
@@ -1365,6 +1506,22 @@
           ${OWNED_SORT_OPTIONS.map((opt) => `<button type="button" class="re-sort-btn${ui.ownedSort === opt.id ? ' active' : ''}" data-re-owned-sort="${opt.id}">${opt.label}</button>`).join('')}
           <span class="re-result-count tabular">${filtered.length.toLocaleString('en-US')} owned</span>
         </div>
+
+        ${ownedCounts.all > 0 ? `
+          <div class="re-bulk-bar">
+            <div class="re-bulk-actions">
+              <button type="button" class="btn btn-sm btn-rem" id="re-offer-all-btn" ${ownedCounts.vacant === 0 ? 'disabled' : ''}>
+                Rent All${ownedCounts.vacant > 0 ? ` (${ownedCounts.vacant})` : ''}
+              </button>
+              ${ownedCounts.listed > 0 ? `
+                <button type="button" class="btn btn-sm btn-secondary" id="re-stop-all-btn">
+                  Stop (${ownedCounts.listed})
+                </button>
+              ` : ''}
+            </div>
+            <span class="re-auto-badge tabular">Auto: 10m</span>
+          </div>
+        ` : ''}
       </section>
     `;
 
@@ -1470,6 +1627,16 @@
     const collectBtn = container.querySelector('#re-collect-all-btn');
     if (collectBtn) {
       collectBtn.addEventListener('click', () => collectAllRent(app));
+    }
+
+    const offerAllBtn = container.querySelector('#re-offer-all-btn');
+    if (offerAllBtn) {
+      offerAllBtn.addEventListener('click', () => offerAllForRent(app));
+    }
+
+    const stopAllBtn = container.querySelector('#re-stop-all-btn');
+    if (stopAllBtn) {
+      stopAllBtn.addEventListener('click', () => stopAllListings(app));
     }
 
     container.querySelectorAll('[data-re-section]').forEach((btn) => {
@@ -1647,6 +1814,8 @@
     getTotalAssetValue,
     tick,
     toggleRentListing,
+    offerAllForRent,
+    stopAllListings,
     collectAllRent,
     buyProperty,
     upgradeProperty,
