@@ -39,6 +39,54 @@
     memory: null,
     puzzle: null
   };
+  // Background pre-generated next rounds for instant 0ms transitions (no UI change)
+  const nextRounds = {
+    captcha: null,
+    math: null,
+    memory: null,
+    puzzle: null
+  };
+
+  function makeNextCaptchaObj(state) {
+    const lv = (state.taskUpgrades.captcha) || 0;
+    const length = lv >= 5 ? 6 : 5;
+    let code = '';
+    for (let i = 0; i < length; i++) {
+      code += CAPTCHA_CHARS[Math.floor(Math.random() * CAPTCHA_CHARS.length)];
+    }
+    return { token: makeToken(), code, startedAt: Date.now(), solved: false, locked: false };
+  }
+
+  function promoteNextRound(state, taskId) {
+    if (taskId === 'captcha') {
+      rounds.captcha = nextRounds.captcha || makeNextCaptchaObj(state);
+      nextRounds.captcha = makeNextCaptchaObj(state);
+    } else if (taskId === 'math') {
+      if (nextRounds.math) {
+        rounds.math = nextRounds.math;
+        generateMathRound(state, true); // refill nextRounds.math
+      } else {
+        generateMathRound(state);
+        generateMathRound(state, true);
+      }
+    } else if (taskId === 'memory') {
+      if (nextRounds.memory) {
+        rounds.memory = nextRounds.memory;
+        generateMemoryIdle(state, true);
+      } else {
+        generateMemoryIdle(state);
+        generateMemoryIdle(state, true);
+      }
+    } else if (taskId === 'puzzle') {
+      if (nextRounds.puzzle) {
+        rounds.puzzle = nextRounds.puzzle;
+        generatePuzzleRound(state, true);
+      } else {
+        generatePuzzleRound(state);
+        generatePuzzleRound(state, true);
+      }
+    }
+  }
 
   function makeToken() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -153,7 +201,7 @@
   }
 
   // ---- Quick Math Generator ----
-  function generateMathRound(state) {
+  function generateMathRound(state, intoNext) {
     const lv = (state.taskUpgrades.math) || 0;
     const ops = ['+', '-', '×'];
     const op = ops[Math.floor(Math.random() * ops.length)];
@@ -177,7 +225,7 @@
       answer = a * b;
     }
 
-    rounds.math = {
+    const roundObj = {
       token: makeToken(),
       question: `${a} ${op} ${b}`,
       answer,
@@ -185,17 +233,19 @@
       solved: false,
       locked: false
     };
+    if (intoNext) nextRounds.math = roundObj;
+    else rounds.math = roundObj;
   }
 
   // ---- Memory Test Generator ----
-  function generateMemoryIdle(state) {
-    if (memoryTimer) {
+  function generateMemoryIdle(state, intoNext) {
+    if (!intoNext && memoryTimer) {
       clearTimeout(memoryTimer);
       memoryTimer = null;
     }
     const lv = (state.taskUpgrades.memory) || 0;
     const len = lv >= 6 ? 6 : lv >= 3 ? 5 : 4;
-    rounds.memory = {
+    const roundObj = {
       token: makeToken(),
       phase: 'idle', // 'idle' | 'showing' | 'input' | 'done'
       sequence: '',
@@ -205,6 +255,8 @@
       solved: false,
       locked: false
     };
+    if (intoNext) nextRounds.memory = roundObj;
+    else rounds.memory = roundObj;
   }
 
   function startMemoryRound(app) {
@@ -262,9 +314,9 @@
       .filter(Boolean);
   }
 
-  function generatePuzzleRound() {
+  function generatePuzzleRound(_state, intoNext) {
     const words = pickParagraphWords();
-    rounds.puzzle = {
+    const roundObj = {
       token: makeToken(),
       words,
       statuses: Array(words.length).fill('pending'), // 'pending' | 'correct' | 'wrong'
@@ -275,6 +327,8 @@
       solved: false,
       locked: false
     };
+    if (intoNext) nextRounds.puzzle = roundObj;
+    else rounds.puzzle = roundObj;
   }
 
   // Record a skipped/incorrect word with $0 payout and move on to the next word
@@ -376,23 +430,14 @@
 
     feedback = {
       type: 'success',
-      text: `Correct! Earned ${U.formatMoney(payout)}. Next challenge loading...`
+      text: `Correct! Earned ${U.formatMoney(payout)}`
     };
 
+    // Instant 0ms swap to pre-generated background round (no 950ms delay)
+    if (cooldownTimer) { clearTimeout(cooldownTimer); cooldownTimer = null; }
+    promoteNextRound(state, taskId);
     app.onStateChanged({ skipViewRender: true });
     render(app);
-
-    if (cooldownTimer) clearTimeout(cooldownTimer);
-    cooldownTimer = setTimeout(() => {
-      cooldownTimer = null;
-      if (activeTask !== taskId) return;
-      feedback = null;
-      if (taskId === 'captcha') generateCaptchaRound(state);
-      else if (taskId === 'math') generateMathRound(state);
-      else if (taskId === 'memory') generateMemoryIdle(state);
-      else if (taskId === 'puzzle') generatePuzzleRound(state);
-      if (app.activeView === 'tasks') render(app);
-    }, taskId === 'puzzle' ? 450 : 950);
   }
 
   function failTask(app, taskId, msg, regen) {
@@ -423,9 +468,13 @@
 
   function ensureRounds(state) {
     if (!rounds.captcha) generateCaptchaRound(state);
+    if (!nextRounds.captcha) nextRounds.captcha = makeNextCaptchaObj(state);
     if (!rounds.math) generateMathRound(state);
+    if (!nextRounds.math) generateMathRound(state, true);
     if (!rounds.memory) generateMemoryIdle(state);
+    if (!nextRounds.memory) generateMemoryIdle(state, true);
     if (!rounds.puzzle) generatePuzzleRound(state);
+    if (!nextRounds.puzzle) generatePuzzleRound(state, true);
   }
 
   // ---- View Rendering ----
@@ -1038,7 +1087,7 @@
             `${okTotal} correct${missTotal > 0 ? `, ${missTotal} missed` : ''} · Fresh paragraph loaded!`,
             'success'
           );
-          generatePuzzleRound(app.state);
+          promoteNextRound(app.state, 'puzzle');
           typingInput.value = '';
           refreshTypingDom(statusMsg || 'New paragraph loaded — keep typing!', false);
           return;
@@ -1068,6 +1117,10 @@
     rounds.math = null;
     rounds.memory = null;
     rounds.puzzle = null;
+    nextRounds.captcha = null;
+    nextRounds.math = null;
+    nextRounds.memory = null;
+    nextRounds.puzzle = null;
     feedback = null;
     ensureRounds(state);
   }

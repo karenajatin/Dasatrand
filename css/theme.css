@@ -73,6 +73,11 @@
   box-sizing: border-box;
 }
 
+button, a, select, input, textarea, [role="button"], .btn, .nav-item, .filter-pill, .tab-btn, .task-selector-card {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 html, body {
   margin: 0;
   padding: 0;
