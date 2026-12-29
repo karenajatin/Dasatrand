@@ -29,7 +29,8 @@
     soling: 6,      // 6 sec
     finishing: 3    // 3 sec
   };
-  const TOTAL_BASE_SEC = 24; // 24 real sec total per pair
+  const PAIRS_PER_CYCLE = 4; // 4x production quantity per completed cycle
+  const TOTAL_BASE_SEC = 24; // 24 real sec base cycle -> 4 pairs / 24s = 1 pair every 6s (Lv 1, 1 line)
 
   const SPACE_TIERS = SPACE_NAMES.map((name, i) => {
     const tier = i + 1;
@@ -495,14 +496,15 @@
     const solingLv = avgSkillFor('soling', 'soling');
     const designLv = avgSkillFor('design', null);
 
-    // Production time = Base Time / (Effective Staffed Machines * Stitching Skill Multiplier) with diminishing returns
+    // Production rate scales linearly with full 4-stage lines (so big factories NEVER lose money vs linear salaries!)
     const minStaffed = allStagesStaffed ? Math.min(...MACHINE_ORDER.map((id) => activeByStage[id])) : 0;
     const extraStaffed = Math.max(0, workingSlots - minStaffed * 4);
-    const effectiveMachines = Math.max(1, Math.pow(minStaffed, 0.75) + extraStaffed * 0.15);
+    const effectiveMachines = Math.max(1, minStaffed + extraStaffed * 0.25);
     const skillSpeedMult = 1 + (stitchLv - 1) * 0.15;
-    const prodTimeSec = allStagesStaffed
-      ? Math.max(1, Math.round(TOTAL_BASE_SEC / (effectiveMachines * skillSpeedMult)))
-      : TOTAL_BASE_SEC;
+    const pairsPerSec = allStagesStaffed
+      ? (effectiveMachines * skillSpeedMult * PAIRS_PER_CYCLE) / TOTAL_BASE_SEC
+      : 0;
+    const prodTimeSec = pairsPerSec > 0 ? (1 / pairsPerSec) : (TOTAL_BASE_SEC / PAIRS_PER_CYCLE);
 
     // Cutting reduces waste, Soling improves quality, Design boosts sell price
     const wasteSavePct = Math.min(35, Math.round((cutLv - 1) * 3.8));
@@ -516,7 +518,7 @@
     const dailyOperatingCost = dailySalary + dailyElectricity;
 
     const isRunning = Object.values(checks).every(Boolean);
-    const stageInfo = getStageInfo(f.progressSec || 0, prodTimeSec);
+    const stageInfo = getStageInfo((f.progressSec || 0) * prodTimeSec, prodTimeSec);
 
     return {
       space,
@@ -528,6 +530,7 @@
       workingSlots,
       idleEmployees: f.employees.filter((e) => !e.training && !e.assignedMachineId).length,
       activeByStage,
+      pairsPerSec,
       prodTimeSec,
       wasteSavePct,
       unitSellPrice,
@@ -660,16 +663,17 @@
         }
       });
     }
-    if (!r.isRunning) return changed;
+    if (!r.isRunning || !(r.pairsPerSec > 0)) return changed;
 
-    f.progressSec = (Number(f.progressSec) || 0) + Math.max(0, dtSec);
-    if (f.progressSec >= r.prodTimeSec) {
+    // Exact fractional pair accrual (NO 1-pair/sec cap — scales smoothly for 1 to 100,000+ lines!)
+    f.progressSec = (Number(f.progressSec) || 0) + r.pairsPerSec * Math.max(0, dtSec);
+    if (f.progressSec >= 1) {
       const mat = r.mat;
       const matStock = Math.max(0, Math.floor(f.materials[mat.id] || 0));
-      const possiblePairs = Math.floor(f.progressSec / r.prodTimeSec);
+      const possiblePairs = Math.floor(f.progressSec + 1e-9);
       const makePairs = Math.min(possiblePairs, matStock);
       if (makePairs > 0) {
-        f.progressSec = Math.max(0, f.progressSec - makePairs * r.prodTimeSec);
+        f.progressSec = Math.max(0, f.progressSec - makePairs);
         // Cutting skill chance to save raw materials across the batch
         const avgSaved = r.wasteSavePct > 0 ? Math.floor(makePairs * (r.wasteSavePct / 100)) : 0;
         const usedMat = Math.max(1, makePairs - avgSaved);
@@ -1071,8 +1075,8 @@
         ${powerBanner}
 
         <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);" class="tabular">
-          <span>${r.stageInfo.stage} · ${r.stageInfo.pct}% (${formatTrainTime(r.prodTimeSec)}/pair)</span>
-          <span>Power ${U.formatMoney(r.dailyElectricity)}/d · Pair ${U.formatMoney(r.unitSellPrice)}</span>
+          <span>${r.stageInfo.stage} · ${r.stageInfo.pct}% (${r.pairsPerSec >= 1 ? `${r.pairsPerSec.toFixed(1)} pairs/s` : `${formatTrainTime(r.prodTimeSec)}/pair`})</span>
+          <span>Power ${U.formatMoney(r.dailyElectricity)}/mo · Pair ${U.formatMoney(r.unitSellPrice)}</span>
         </div>
 
         <div style="display:flex;gap:6px;flex-wrap:wrap;">${chips}</div>
