@@ -2078,7 +2078,7 @@ body.reduce-motion .progress-fill.live-flow {
 
 .re-section-switch {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   padding: 4px;
   background: var(--bg-input);
@@ -3368,7 +3368,399 @@ body.reduce-motion .progress-fill.live-flow {
   gap: 6px;
 }
 
+/* ==========================================================================
+   Real Estate — Interactive 3D Earth Globe (Three.js + Real GeoJSON)
+   Solid / rgba overlays only (no backdrop-filter over WebGL, no pulse dots)
+   ========================================================================== */
 
+.re-globe-root {
+  width: 100%;
+}
 
+.re-globe-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(460px, 68vh, 720px);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: #010205;
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-lg);
+  user-select: none;
+  -webkit-user-select: none;
+}
 
+.re-globe-stage.is-expanded {
+  height: clamp(580px, 84vh, 920px);
+}
 
+.re-globe-canvas-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #010205;
+}
+
+.re-globe-top-hud {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  z-index: 6;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.re-globe-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  background: rgba(6, 11, 22, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: var(--radius-sm);
+  pointer-events: auto;
+}
+
+.re-globe-kicker {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: 0.01em;
+}
+
+.re-globe-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.re-globe-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.re-globe-icon-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(6, 11, 22, 0.88);
+  color: var(--text-primary);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.re-globe-icon-btn:hover {
+  background: rgba(20, 31, 54, 0.96);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.re-globe-legend {
+  position: absolute;
+  top: 72px;
+  left: 14px;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: rgba(6, 11, 22, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-xs);
+  pointer-events: none;
+}
+
+.re-globe-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.re-globe-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.re-globe-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 12;
+  max-width: 248px;
+  padding: 9px 11px;
+  background: rgba(8, 14, 28, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+
+.re-globe-tt-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  margin-bottom: 3px;
+}
+
+.re-globe-tt-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.re-globe-tt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.re-globe-tt-hint {
+  margin-top: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--green-300);
+}
+
+.re-globe-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #010205;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.re-globe-loader-ring {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 3px solid rgba(245, 196, 81, 0.20);
+  border-top-color: #f5c451;
+  animation: reGlobeSpin 0.85s linear infinite;
+}
+
+@keyframes reGlobeSpin {
+  to { transform: rotate(360deg); }
+}
+
+.re-globe-dock-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: min(860px, 95%);
+  width: max-content;
+  transition: transform 220ms var(--ease);
+}
+
+.re-globe-dock-wrap.is-collapsed .re-globe-dock {
+  display: none;
+}
+
+.re-globe-dock-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: rgba(6, 11, 22, 0.90);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.re-globe-dock-wrap.is-collapsed .re-globe-dock-toggle {
+  border-bottom: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 8px;
+}
+
+.re-globe-dock-toggle:hover {
+  color: var(--text-primary);
+}
+
+.re-globe-dock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(6, 11, 22, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.re-globe-dock-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+}
+
+.re-globe-dock-row::-webkit-scrollbar {
+  display: none;
+}
+
+.re-globe-dock-divider {
+  width: 1px;
+  height: 20px;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.re-globe-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(20, 31, 54, 0.72);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.re-globe-chip:hover {
+  color: var(--text-primary);
+  border-color: rgba(148, 163, 184, 0.42);
+}
+
+.re-globe-chip.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #e0f2fe;
+}
+
+.re-globe-chip.is-rare.active {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fde68a;
+}
+
+.re-globe-chip.is-vip.active {
+  background: rgba(167, 139, 250, 0.24);
+  border-color: rgba(167, 139, 250, 0.75);
+  color: #ede9fe;
+}
+
+.re-globe-chip.is-owned.active {
+  background: rgba(52, 211, 153, 0.22);
+  border-color: rgba(52, 211, 153, 0.68);
+  color: #a7f3d0;
+}
+
+@media (max-width: 680px) {
+  .re-section-btn {
+    padding: 8px 6px;
+    font-size: 11.5px;
+    gap: 5px;
+  }
+
+  .re-section-count {
+    font-size: 10.5px;
+    padding: 1px 4px;
+  }
+
+  .re-globe-stage {
+    height: clamp(440px, 66vh, 560px);
+    border-radius: var(--radius-md);
+  }
+
+  .re-globe-top-hud {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    gap: 8px;
+  }
+
+  .re-globe-title-block {
+    padding: 6px 9px;
+  }
+
+  .re-globe-kicker {
+    font-size: 12px;
+  }
+
+  .re-globe-sub {
+    font-size: 10.5px;
+  }
+
+  .re-globe-icon-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+  }
+
+  .re-globe-legend {
+    top: 60px;
+    left: 10px;
+    gap: 7px;
+    padding: 5px 8px;
+  }
+
+  .re-globe-dock-divider {
+    display: none;
+  }
+
+  .re-globe-dock {
+    width: calc(100vw - 44px);
+    max-width: 440px;
+    padding: 6px 8px;
+    gap: 6px;
+    flex-direction: column;
+  }
+
+  .re-globe-chip {
+    padding: 6px 9px;
+    font-size: 11px;
+  }
+}

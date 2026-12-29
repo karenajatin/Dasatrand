@@ -1399,6 +1399,32 @@
     const currentDay = getCurrentGameDay(state);
     const stats = getPortfolioStats(state);
     const isMySection = ui.section === 'my';
+    const isMapSection = ui.section === 'map';
+
+    // Keep live 3D WebGL globe intact during background ticks/purchases (update counters & markers in place)
+    if (isMapSection && container.querySelector('#re-globe-root')) {
+      const statsLive = getPortfolioStats(state);
+      const locLive = getLocationShortcutCounts(state);
+      const ownedLive = getOwnedShortcutCounts(state, currentDay);
+      const valEl = container.querySelector('#re-hero-val-value');
+      const pillEl = container.querySelector('#re-hero-owned-pill');
+      const remEl = container.querySelector('#re-hero-rem-value');
+      const expCnt = container.querySelector('#re-sec-count-explore');
+      const myCnt = container.querySelector('#re-sec-count-my');
+      if (valEl) valEl.textContent = U.formatSmartMoney(statsLive.portfolioValue);
+      if (pillEl) pillEl.textContent = `${statsLive.ownedCount} owned · +4%/month (30 game days)`;
+      if (remEl) remEl.textContent = U.formatRem(statsLive.remBalance);
+      if (expCnt) expCnt.textContent = locLive.exploreTotal.toLocaleString('en-US');
+      if (myCnt) myCnt.textContent = ownedLive.all.toLocaleString('en-US');
+      if (global.DTGlobe && typeof global.DTGlobe.refresh === 'function') {
+        global.DTGlobe.refresh();
+      }
+      return;
+    }
+
+    if (!isMapSection && global.DTGlobe && typeof global.DTGlobe.unmount === 'function') {
+      global.DTGlobe.unmount();
+    }
 
     const locCounts = getLocationShortcutCounts(state);
     const ownedCounts = getOwnedShortcutCounts(state, currentDay);
@@ -1576,8 +1602,8 @@
             <div class="re-hero-left">
               <span class="re-stat-label">Owned Value</span>
               <div class="re-hero-val-row tabular">
-                <strong class="re-stat-value">${U.formatSmartMoney(stats.portfolioValue)}</strong>
-                <span class="re-hero-pill">${stats.ownedCount} owned · +4%/month (30 game days)</span>
+                <strong class="re-stat-value" id="re-hero-val-value">${U.formatSmartMoney(stats.portfolioValue)}</strong>
+                <span class="re-hero-pill" id="re-hero-owned-pill">${stats.ownedCount} owned · +4%/month (30 game days)</span>
               </div>
             </div>
             <div class="re-hero-rem">
@@ -1591,45 +1617,66 @@
         </section>
 
         <nav class="re-section-switch" role="tablist" aria-label="Real Estate sections">
-          <button type="button" class="re-section-btn${!isMySection ? ' active' : ''}" data-re-section="explore" role="tab" aria-selected="${!isMySection}">
+          <button type="button" class="re-section-btn${!isMySection && !isMapSection ? ' active' : ''}" data-re-section="explore" role="tab" aria-selected="${!isMySection && !isMapSection}">
             <span>Explore</span>
-            <span class="re-section-count tabular">${locCounts.exploreTotal.toLocaleString('en-US')}</span>
+            <span class="re-section-count tabular" id="re-sec-count-explore">${locCounts.exploreTotal.toLocaleString('en-US')}</span>
           </button>
           <button type="button" class="re-section-btn${isMySection ? ' active' : ''}" data-re-section="my" role="tab" aria-selected="${isMySection}">
             <span>My Property</span>
-            <span class="re-section-count tabular">${ownedCounts.all.toLocaleString('en-US')}</span>
+            <span class="re-section-count tabular" id="re-sec-count-my">${ownedCounts.all.toLocaleString('en-US')}</span>
+          </button>
+          <button type="button" class="re-section-btn${isMapSection ? ' active' : ''}" data-re-section="map" role="tab" aria-selected="${isMapSection}">
+            <span>World 3D</span>
+            <span class="re-section-count tabular">1,000</span>
           </button>
         </nav>
 
-        ${isMySection ? myToolbarHtml : exploreToolbarHtml}
+        ${isMapSection ? `
+          <div id="re-globe-root" class="re-globe-root"></div>
+        ` : `
+          ${isMySection ? myToolbarHtml : exploreToolbarHtml}
 
-        ${totalSets > 1 ? `
-          <div class="re-pager-bar tabular">
-            <span class="text-secondary re-swipe-copy">${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, filtered.length)} of ${filtered.length.toLocaleString('en-US')} · ←→</span>
-            ${pagerActionsHtml}
-          </div>
-        ` : ''}
-
-        <div id="re-swipe-zone" class="re-swipe-zone">
-          ${pageItems.length === 0 ? emptyHtml : `
-            <div class="re-grid${slideCls}">
-              ${pageItems.map((prop, idx) => renderCard(prop, re.owned[prop.id] || null, state, idx, currentDay)).join('')}
+          ${totalSets > 1 ? `
+            <div class="re-pager-bar tabular">
+              <span class="text-secondary re-swipe-copy">${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, filtered.length)} of ${filtered.length.toLocaleString('en-US')} · ←→</span>
+              ${pagerActionsHtml}
             </div>
-          `}
-        </div>
+          ` : ''}
 
-        ${totalSets > 1 ? `
-          <div class="re-pager-bar re-pager-bar-bottom tabular">
-            <span class="text-secondary re-swipe-copy">${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, filtered.length)} of ${filtered.length.toLocaleString('en-US')}</span>
-            ${pagerActionsHtml}
+          <div id="re-swipe-zone" class="re-swipe-zone">
+            ${pageItems.length === 0 ? emptyHtml : `
+              <div class="re-grid${slideCls}">
+                ${pageItems.map((prop, idx) => renderCard(prop, re.owned[prop.id] || null, state, idx, currentDay)).join('')}
+              </div>
+            `}
           </div>
-        ` : ''}
+
+          ${totalSets > 1 ? `
+            <div class="re-pager-bar re-pager-bar-bottom tabular">
+              <span class="text-secondary re-swipe-copy">${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, filtered.length)} of ${filtered.length.toLocaleString('en-US')}</span>
+              ${pagerActionsHtml}
+            </div>
+          ` : ''}
+        `}
       </div>
     `;
 
-    preventImageZoom(container);
-    setupScrollLazyLoader(container);
-    setupSwipePager(container.querySelector('#re-swipe-zone'), totalSets, app);
+    if (isMapSection) {
+      const globeRoot = container.querySelector('#re-globe-root');
+      if (globeRoot && global.DTGlobe && typeof global.DTGlobe.mount === 'function') {
+        global.DTGlobe.mount(globeRoot, {
+          app,
+          initialFilter: 'all',
+          onSelectProperty: (propId) => openPropertyModal(app, propId),
+          getOwnedMap: () => ensureRealEstate(app.state).owned,
+          formatPrice: (prop) => formatPropertyMoney(prop, prop.price)
+        });
+      }
+    } else {
+      preventImageZoom(container);
+      setupScrollLazyLoader(container);
+      setupSwipePager(container.querySelector('#re-swipe-zone'), totalSets, app);
+    }
 
     const offerAllBtn = container.querySelector('#re-offer-all-btn');
     if (offerAllBtn) {
@@ -1830,6 +1877,7 @@
     buyProperty,
     upgradeProperty,
     sellProperty,
+    openPropertyModal,
     render
   };
 })(window);

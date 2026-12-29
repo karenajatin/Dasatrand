@@ -22,7 +22,7 @@
 
   const BILLING_PERIOD_DAYS = 180; // 6 months for space rent (1 day = 10 real min)
   const MAX_DAILY_INCOME = 250000;
-  const BASE_PAIR_SELL_PRICE = 1800; // 5x scaled ($360 -> $1,800)
+  const BASE_PAIR_SELL_PRICE = 900; // Halved ($1,800 -> $900) to balance profit
   const BASE_STAGE_SECS = {
     cutting: 6,     // 6 sec
     stitching: 9,   // 9 sec

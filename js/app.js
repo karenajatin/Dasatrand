@@ -385,6 +385,9 @@
       document.getElementById('page-title').textContent = VIEW_META[viewId].title;
       document.getElementById('page-subtitle').textContent = VIEW_META[viewId].subtitle;
 
+      if (viewId !== 'realestate' && global.DTGlobe && typeof global.DTGlobe.unmount === 'function') {
+        global.DTGlobe.unmount();
+      }
       this.renderActiveView();
       window.scrollTo(0, 0);
     },
