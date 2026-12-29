@@ -295,6 +295,58 @@
     return getPortfolioStats(state).portfolioValue;
   }
 
+  // Standard USD owned active properties only (Rare REM-only estates are excluded & protected)
+  function getLoanablePropertyList(state) {
+    const re = ensureRealEstate(state);
+    const currentDay = getCurrentGameDay(state);
+    const list = [];
+    Object.keys(re.owned).forEach((id) => {
+      const prop = D.PROPERTY_MAP.get(id);
+      const entry = re.owned[id];
+      if (!prop || !entry || prop.status !== 'active' || isRareProperty(prop)) return;
+      const appInfo = getAppreciationInfo(prop, entry, currentDay);
+      list.push({
+        id,
+        prop,
+        entry,
+        currentValue: Math.max(0, Math.round(appInfo.currentValue))
+      });
+    });
+    list.sort((a, b) => a.currentValue - b.currentValue);
+    return list;
+  }
+
+  // Removes a standard USD property for loan EMI recovery without putting sale proceeds into cash.
+  // Caller applies proceeds to EMI and locks any leftover inside state.loanReserve.
+  function forceSellPropertyForLoan(state, propId, reason) {
+    const re = ensureRealEstate(state);
+    const prop = D.PROPERTY_MAP.get(propId);
+    const entry = re.owned[propId];
+    if (!prop || !entry || isRareProperty(prop)) return { ok: false, salePrice: 0, pendingRem: 0 };
+
+    const currentDay = getCurrentGameDay(state);
+    const pendingRem = Math.floor(Number(entry.accruedRent) || 0);
+    const appInfo = getAppreciationInfo(prop, entry, currentDay);
+    const salePrice = Math.max(0, Math.round(appInfo.currentValue));
+
+    delete re.owned[propId];
+    if (pendingRem > 0) {
+      state.rem = C.roundMoney((Number(state.rem) || 0) + pendingRem);
+      re.totalRemCollected = C.roundMoney((re.totalRemCollected || 0) + pendingRem);
+      S.addLedgerEntry(state, 'task', 'Lease Rent Collected', `${prop.name} (before loan sale)`, pendingRem, 'rem');
+    }
+    S.addLedgerEntry(
+      state,
+      'upgrade',
+      'Forced Property Sale (Loan)',
+      `${prop.name}${reason ? ` · ${reason}` : ''}`,
+      salePrice,
+      'usd'
+    );
+    S.recordHistorySnapshot(state, true);
+    return { ok: true, id: propId, name: prop.name, salePrice, pendingRem };
+  }
+
   function tick(app, elapsedSec) {
     if (!app || !app.state || elapsedSec <= 0) return false;
     const re = ensureRealEstate(app.state);
@@ -1475,6 +1527,9 @@
                   Stop (${ownedCounts.listed})
                 </button>
               ` : ''}
+              <button type="button" class="btn btn-sm btn-secondary" id="re-loan-btn">
+                ${U.icon('lock')} Loan
+              </button>
             </div>
             <span class="re-auto-badge tabular">Live · /sec</span>
           </div>
@@ -1584,6 +1639,13 @@
     const stopAllBtn = container.querySelector('#re-stop-all-btn');
     if (stopAllBtn) {
       stopAllBtn.addEventListener('click', () => stopAllListings(app));
+    }
+
+    const loanBtn = container.querySelector('#re-loan-btn');
+    if (loanBtn) {
+      loanBtn.addEventListener('click', () => {
+        if (typeof app.showLoanModal === 'function') app.showLoanModal();
+      });
     }
 
     container.querySelectorAll('[data-re-section]').forEach((btn) => {
@@ -1759,6 +1821,8 @@
     ensureRealEstate,
     getPortfolioStats,
     getTotalAssetValue,
+    getLoanablePropertyList,
+    forceSellPropertyForLoan,
     tick,
     toggleRentListing,
     offerAllForRent,

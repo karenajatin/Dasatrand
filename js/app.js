@@ -229,6 +229,14 @@
         });
       });
 
+      const navFinance = document.getElementById('nav-finance-btn');
+      if (navFinance) {
+        navFinance.addEventListener('click', () => {
+          closeDrawer();
+          this.showLoanModal();
+        });
+      }
+
       document.querySelectorAll('.nav-item[data-nav-soon]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const name = btn.getAttribute('data-nav-soon');
@@ -520,144 +528,16 @@
     },
 
     checkLoans() {
-      if (!Array.isArray(this.state.loans) || this.state.loans.length === 0) return false;
-      const clock = this.state.account ? C.getGameClock(this.state.account.createdAt) : { day: 1 };
-      let changed = false;
-      const remaining = [];
-      this.state.loans.forEach((loan) => {
-        if (clock.day >= loan.dueDay) {
-          changed = true;
-            if (this.state.cash >= loan.totalDue) {
-              this.state.cash = C.roundMoney(this.state.cash - loan.totalDue);
-              S.addLedgerEntry(this.state, 'upgrade', 'Loan Auto-Repaid', `${loan.collateralName}`, -loan.totalDue);
-            } else {
-              // No forced seizure: stay active and garnish from future sales
-              loan.garnishing = true;
-              remaining.push(loan);
-            }
-        } else {
-          remaining.push(loan);
-        }
-      });
-      this.state.loans = remaining;
-      return changed;
+      if (global.DTLoans && typeof global.DTLoans.checkLoans === 'function') {
+        return global.DTLoans.checkLoans(this);
+      }
+      return false;
     },
 
-    showLoanModal() {
-      const root = document.getElementById('modal-root');
-      if (!root) return;
-      if (!Array.isArray(this.state.loans)) this.state.loans = [];
-      const clock = this.state.account ? C.getGameClock(this.state.account.createdAt) : { day: 1 };
-      const pledged = new Set(this.state.loans.map((l) => l.collateral));
-
-      const cf = global.DTFactory ? global.DTFactory.ensureFactory(this.state) : null;
-      const sf = global.DTShoe ? global.DTShoe.ensureShoe(this.state) : null;
-      const options = [
-        { id: 'cloth', name: 'Cloth Factory (Space & Machines)', val: global.DTFactory ? global.DTFactory.getResaleValue(cf) : 0 },
-        { id: 'shoe', name: 'Shoe Company (Space & Machines)', val: global.DTShoe ? global.DTShoe.getResaleValue(sf) : 0 }
-      ].filter((o) => o.val >= 100 && !pledged.has(o.id));
-
-      const activeHtml = this.state.loans.length === 0
-        ? `<div class="text-muted" style="font-size:12px;">No active loans.</div>`
-        : this.state.loans.map((l) => {
-            const daysLeft = Math.max(0, l.dueDay - clock.day);
-            return `
-              <div class="card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div>
-                  <strong style="font-size:13px;">${U.escapeHtml(l.collateralName)}</strong>
-                  <div class="text-muted tabular" style="font-size:12px;">Due: ${U.formatMoney(l.totalDue)} · Day ${l.dueDay} (${daysLeft}d left)</div>
-                </div>
-                <button type="button" class="btn btn-sm btn-primary" data-repay-loan="${l.id}" ${this.state.cash >= l.totalDue ? '' : 'disabled'}>
-                  Repay ${U.formatMoney(l.totalDue)}
-                </button>
-              </div>
-            `;
-          }).join('');
-
-      const borrowHtml = options.length === 0
-        ? `<div class="text-muted" style="font-size:12px;">No unpledged property worth $100+ available as collateral.</div>`
-        : options.map((o) => {
-            const principal = Math.round(o.val * 0.6);
-            const totalDue = Math.round(principal * 1.1);
-            return `
-              <div class="card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div>
-                  <strong style="font-size:13px;">Pledge ${o.name}</strong>
-                  <div class="text-muted tabular" style="font-size:12px;">Value: ${U.formatMoney(o.val)} · Repay ${U.formatMoney(totalDue)} in 30d (+10%)</div>
-                </div>
-                <button type="button" class="btn btn-sm btn-primary" data-take-loan="${o.id}:${principal}:${totalDue}">
-                  Borrow ${U.formatMoney(principal)}
-                </button>
-              </div>
-            `;
-          }).join('');
-
-      const backdrop = document.createElement('div');
-      backdrop.className = 'modal-backdrop';
-      backdrop.innerHTML = `
-        <div class="modal-card" role="dialog" aria-modal="true" aria-label="Business Loans">
-          <div class="modal-header">
-            <h3>Collateral Loans</h3>
-            <button type="button" class="icon-btn" data-close aria-label="Close">${U.icon('x')}</button>
-          </div>
-          <div class="modal-body stack-md">
-            <div style="font-size:12px;color:var(--text-secondary);">Unpaid loans after 30 game days automatically sell the pledged property.</div>
-            <div class="stack-md">
-              <strong style="font-size:13px;">Active Loans</strong>
-              ${activeHtml}
-            </div>
-            <div class="stack-md">
-              <strong style="font-size:13px;">Borrow Against Assets (60% · +10% interest · 90 days)</strong>
-              <div class="text-muted" style="font-size:11px;">If unpaid after 90 days, 30% of each sale goes to repay the loan automatically (no factory seizure).</div>
-              ${borrowHtml}
-            </div>
-          </div>
-        </div>
-      `;
-      const close = () => backdrop.remove();
-      backdrop.querySelector('[data-close]').addEventListener('click', close);
-      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-
-      backdrop.querySelectorAll('[data-take-loan]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const [id, pStr, dStr] = btn.getAttribute('data-take-loan').split(':');
-          const principal = Number(pStr);
-          const totalDue = Number(dStr);
-          const collateralName = id === 'cloth' ? 'Cloth Factory' : 'Shoe Company';
-          this.state.loans.push({
-            id: 'ln_' + Date.now().toString(36),
-            collateral: id,
-            collateralName,
-            principal,
-            totalDue,
-            dueDay: clock.day + 90
-          });
-          this.state.cash = C.roundMoney(this.state.cash + principal);
-          S.addLedgerEntry(this.state, 'task', 'Loan Received', `${collateralName} pledged (due ${C.formatGameDate(clock.day + 90)})`, principal);
-          U.playSound('success');
-          U.showToast('Loan Approved', `+${U.formatMoney(principal)} received`, 'success');
-          this.onStateChanged();
-          close();
-        });
-      });
-
-      backdrop.querySelectorAll('[data-repay-loan]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const lid = btn.getAttribute('data-repay-loan');
-          const loan = this.state.loans.find((l) => l.id === lid);
-          if (!loan || this.state.cash < loan.totalDue) return;
-          this.state.cash = C.roundMoney(this.state.cash - loan.totalDue);
-          this.state.loans = this.state.loans.filter((l) => l.id !== lid);
-          S.addLedgerEntry(this.state, 'upgrade', 'Loan Repaid Early', `${loan.collateralName} released`, -loan.totalDue);
-          U.playSound('success');
-          U.showToast('Loan Repaid', `${loan.collateralName} is debt-free!`, 'success');
-          this.onStateChanged();
-          close();
-        });
-      });
-
-      root.innerHTML = '';
-      root.appendChild(backdrop);
+    showLoanModal(initialTab) {
+      if (global.DTLoans && typeof global.DTLoans.showLoanModal === 'function') {
+        global.DTLoans.showLoanModal(this, initialTab);
+      }
     },
 
     showProfileModal() {

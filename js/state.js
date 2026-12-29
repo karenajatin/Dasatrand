@@ -24,6 +24,7 @@
       account: null, // { name, age, country, provider: 'google', createdAt }
       cash: 0,
       rem: 0, // Real Estate Money (earned from rent; required for Rare estates)
+      loanReserve: 0, // Locked excess proceeds from forced loan property sales (non-withdrawable until debt-free)
       lifetimeEarnings: 0,
       taskIncome: 0,
 
@@ -39,6 +40,7 @@
       lastUndo: null,
       factory: null,
       realEstate: null,
+      loans: [],
       history: [{ t: now, cash: 0, lifetime: 0, taskIncome: 0 }],
       ledger: [],
 
@@ -88,6 +90,7 @@
 
     s.cash = sanitizeNumber(raw.cash, 0, 0);
     s.rem = sanitizeNumber(raw.rem, 0, 0);
+    s.loanReserve = sanitizeNumber(raw.loanReserve, 0, 0);
     s.taskIncome = sanitizeNumber(raw.taskIncome, 0, 0);
     s.lifetimeEarnings = sanitizeNumber(Math.max(Number(raw.lifetimeEarnings) || 0, s.taskIncome), 0, 0);
 

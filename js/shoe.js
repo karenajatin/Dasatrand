@@ -375,6 +375,17 @@
 
   function liquidateShoe(app, silent) {
     const f = ensureShoe(app.state);
+    if (
+      global.DTLoans &&
+      global.DTLoans.isMachinePledged &&
+      (f.machineSlots || []).some((s) => global.DTLoans.isMachinePledged(app.state, 'shoe', s.id))
+    ) {
+      if (!silent) {
+        U.playSound('error');
+        if (U.showToast) U.showToast('Cannot Close', 'Repay pledged machine loan first', 'warning');
+      }
+      return 0;
+    }
     const gross = getResaleValue(f);
     const owed = Math.round(f.owedElec || 0);
     const net = Math.max(0, gross - owed);
@@ -963,13 +974,69 @@
     app.onStateChanged();
   }
 
+  function getMachineSlotValue(slot) {
+    if (!slot) return 0;
+    const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 0;
+    const pct = Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0)));
+    return Math.max(0, Math.round(base * pct / 100));
+  }
+
+  function getLoanableMachineList(state) {
+    const f = ensureShoe(state);
+    return (f.machineSlots || []).map((slot) => {
+      const mDef = MACHINES[slot.type];
+      return {
+        key: `shoe:${slot.id}`,
+        factoryType: 'shoe',
+        factoryLabel: 'Shoe Company',
+        slotId: slot.id,
+        type: slot.type,
+        name: mDef ? mDef.name : slot.type,
+        workingDays: Math.floor(slot.workingDays || 0),
+        value: getMachineSlotValue(slot),
+        broken: Boolean(slot.broken),
+        needsRenew: Boolean(slot.needsRenew)
+      };
+    });
+  }
+
+  // Force-sells a single Shoe Company machine for loan EMI recovery without crediting state.cash.
+  function forceSellMachineForLoan(state, slotId, reason) {
+    const f = ensureShoe(state);
+    const slot = (f.machineSlots || []).find((s) => s.id === slotId);
+    if (!slot) return { ok: false, salePrice: 0 };
+    const mDef = MACHINES[slot.type];
+    const name = mDef ? mDef.name : slot.type;
+    const salePrice = getMachineSlotValue(slot);
+    if (slot.assignedEmployeeId) {
+      const e = (f.employees || []).find((x) => x.id === slot.assignedEmployeeId);
+      if (e) e.assignedMachineId = null;
+    }
+    f.machines[slot.type] = Math.max(0, (f.machines[slot.type] || 0) - 1);
+    f.machineSlots = f.machineSlots.filter((s) => s.id !== slotId);
+    S.addLedgerEntry(
+      state,
+      'upgrade',
+      'Forced Machine Sale (Loan)',
+      `Shoe · ${name}${reason ? ` · ${reason}` : ''}`,
+      salePrice,
+      'usd'
+    );
+    S.recordHistorySnapshot(state, true);
+    return { ok: true, key: `shoe:${slotId}`, slotId, name, salePrice };
+  }
+
   function sellMachineSlot(app, slotId) {
     const f = ensureShoe(app.state);
     const slot = f.machineSlots.find((s) => s.id === slotId);
     if (!slot) return;
-    const base = (MACHINES[slot.type] && MACHINES[slot.type].baseCost) || 0;
+    if (global.DTLoans && global.DTLoans.isMachinePledged && global.DTLoans.isMachinePledged(app.state, 'shoe', slotId)) {
+      U.playSound('error');
+      if (U.showToast) U.showToast('Machine Pledged', 'Repay its loan before selling this machine', 'warning');
+      return;
+    }
     const pct = Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0)));
-    const refund = Math.round(base * pct / 100);
+    const refund = getMachineSlotValue(slot);
     if (slot.assignedEmployeeId) {
       const e = f.employees.find((x) => x.id === slot.assignedEmployeeId);
       if (e) e.assignedMachineId = null;
@@ -1535,7 +1602,9 @@
         <td style="padding:8px 6px;min-width:225px;">
           <div style="display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;">
             ${actionHtml}
-            <button type="button" class="btn btn-sm btn-danger" data-shoe-sell-slot="${slot.id}" style="padding:4px 8px;font-size:11px;">Sell · ${U.formatMoney(sellVal)}</button>
+            ${(global.DTLoans && global.DTLoans.isMachinePledged && global.DTLoans.isMachinePledged(state, 'shoe', slot.id))
+              ? `<span class="tag tag-amber" style="font-size:11px;">${U.icon('lock')} Pledged</span>`
+              : `<button type="button" class="btn btn-sm btn-danger" data-shoe-sell-slot="${slot.id}" style="padding:4px 8px;font-size:11px;">Sell · ${U.formatMoney(sellVal)}</button>`}
           </div>
         </td>
       </tr>`;
@@ -1577,6 +1646,7 @@
             <button type="button" class="btn btn-sm btn-secondary" id="shoe-bulk-remove" ${r.workingSlots > 0 ? '' : 'disabled'}>Remove All</button>
             ${brokenSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="shoe-bulk-repair">Repair All (${U.formatMoney(repairTotal)})</button>` : ''}
             ${renewSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" id="shoe-bulk-renew">Renew All (${U.formatMoney(renewTotal)})</button>` : ''}
+            ${f.machineSlots.length > 0 ? `<button type="button" class="btn btn-sm btn-secondary" id="shoe-machine-loan-btn">${U.icon('lock')} Machine Loan</button>` : ''}
           </div>
           <div class="filter-bar">${filterPills}</div>
           <div class="filter-bar">${typePills}</div>
@@ -1784,6 +1854,10 @@
         buyMaterial(app, id, Number(qty));
       });
     });
+    const shoeLoanBtn = container.querySelector('#shoe-machine-loan-btn');
+    if (shoeLoanBtn) shoeLoanBtn.addEventListener('click', () => {
+      if (typeof app.showLoanModal === 'function') app.showLoanModal('machines');
+    });
     container.querySelectorAll('[data-shoe-sell-slot]').forEach((b) => {
       b.addEventListener('click', () => sellMachineSlot(app, b.getAttribute('data-shoe-sell-slot')));
     });
@@ -1833,6 +1907,8 @@
     getTotalSpaceCapacity,
     getUsedSpaceUnits,
     getResaleValue,
+    getLoanableMachineList,
+    forceSellMachineForLoan,
     liquidateShoe,
     getSkillTrainSec,
     getRates,

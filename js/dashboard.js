@@ -247,18 +247,23 @@
           </button>
         </div>
 
-        <!-- Global Collateral Loan Card (above Business / Stocks / Real Estate / Finance) -->
+        <!-- Global Property Loan Card (above Business / Stocks / Real Estate / Finance) -->
         ${(() => {
-          const loans = Array.isArray(state.loans) ? state.loans : [];
-          const totalOwed = loans.reduce((sum, l) => sum + Math.round(l.totalDue || 0), 0);
+          const summary = global.DTLoans && global.DTLoans.getLoanSummary
+            ? global.DTLoans.getLoanSummary(state)
+            : { activeCount: 0, totalOwed: 0, monthlyEmiTotal: 0, loanReserve: 0 };
+          const hasReserve = summary.loanReserve > 0;
+          const subText = summary.activeCount > 0
+            ? `${summary.activeCount} active · Due ${U.formatSmartMoney(summary.totalOwed)}${summary.monthlyEmiTotal > 0 ? ` · EMI ${U.formatSmartMoney(summary.monthlyEmiTotal)}` : ''}${hasReserve ? ` · Locked ${U.formatSmartMoney(summary.loanReserve)}` : ''}`
+            : '8% Bank EMI · Up to 90% · 1–5 yrs';
           return `
-            <div class="card" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:${loans.length > 0 ? 'rgba(245,158,11,0.45)' : 'var(--border-subtle)'};">
+            <div class="card" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-color:${summary.activeCount > 0 ? 'rgba(245,158,11,0.45)' : 'var(--border-subtle)'};">
               <div>
-                <strong style="font-size:14px;">Get Loan</strong>
-                <div class="text-muted" style="font-size:12px;">${loans.length > 0 ? `${loans.length} active · Due ${U.formatMoney(totalOwed)}` : 'Pledge Business, Stocks or Real Estate (60% · +10% · 30d)'}</div>
+                <strong style="font-size:14px;">Loans</strong>
+                <div class="text-muted tabular" style="font-size:12px;">${subText}</div>
               </div>
-              <button type="button" class="btn btn-sm ${loans.length > 0 ? 'btn-secondary' : 'btn-primary'}" id="dash-get-loan-btn">
-                ${loans.length > 0 ? 'Manage Loans' : 'Get Loan'}
+              <button type="button" class="btn btn-sm ${summary.activeCount > 0 ? 'btn-secondary' : 'btn-primary'}" id="dash-get-loan-btn">
+                ${summary.activeCount > 0 ? 'Manage' : 'Get Loan'}
               </button>
             </div>
           `;
@@ -320,6 +325,8 @@
           app.navigate('business');
         } else if (name === 'Real Estate') {
           app.navigate('realestate');
+        } else if (name === 'Finance') {
+          app.showLoanModal();
         } else {
           U.showToast(name, 'Coming next', 'info');
         }
