@@ -3390,8 +3390,16 @@ body.reduce-motion .progress-fill.live-flow {
   -webkit-user-select: none;
 }
 
-.re-globe-stage.is-expanded {
-  height: clamp(580px, 84vh, 920px);
+.re-globe-stage.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  border: none;
 }
 
 .re-globe-canvas-mount {
@@ -3465,10 +3473,11 @@ body.reduce-motion .progress-fill.live-flow {
   transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
-.re-globe-icon-btn:hover {
+.re-globe-icon-btn:hover,
+.re-globe-icon-btn.is-active {
   background: rgba(20, 31, 54, 0.96);
-  border-color: rgba(56, 189, 248, 0.55);
-  color: #e0f2fe;
+  border-color: rgba(245, 196, 81, 0.65);
+  color: #fde68a;
 }
 
 .re-globe-legend {

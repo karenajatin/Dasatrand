@@ -405,7 +405,13 @@
 
   function getDailyElectricityCost(f) {
     if (!f || !f.electricity || f.spaceTier < 1) return 0;
-    return ELEC_BASE_COST + getTotalMachines(f) * ELEC_PER_MACHINE + f.employees.length * ELEC_PER_EMPLOYEE;
+    const limit = Math.min(
+      Math.max(0, Math.floor(Number(f.elecMachines) || 0)),
+      Math.max(0, Math.floor(Number(f.wiredMachines) || 0))
+    );
+    const poweredCount = Math.min(getTotalMachines(f), limit);
+    if (poweredCount <= 0) return 0;
+    return ELEC_BASE_COST + poweredCount * ELEC_PER_MACHINE + f.employees.length * ELEC_PER_EMPLOYEE;
   }
 
   function getSpaceDef(f) {
@@ -467,15 +473,30 @@
     const mat = MATERIALS[f.activeMaterial] || MATERIALS.basic;
     const elecInfo = getInfraUpgradeInfo(f, 'electricity');
     const wireInfo = getInfraUpgradeInfo(f, 'wiring');
-    const powerActive = elecInfo.covered && f.powerOn !== false && !f.sealed;
+    const gridOn = elecInfo.installed > 0 && f.powerOn !== false && !f.sealed;
+    const wiringOn = wireInfo.installed > 0;
+    const poweredLimit = gridOn ? Math.min(elecInfo.installed, wireInfo.installed) : 0;
 
-    // Count actively staffed (assigned & NOT training) slots per stage (O(N))
+    // Track per-slot power & wiring so newly bought unpowered machines NEVER stop existing running lines
+    const elecSlotIds = new Set();
+    const wireSlotIds = new Set();
+    const poweredSlotIds = new Set();
+    const slots = f.machineSlots || [];
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (i < elecInfo.installed) elecSlotIds.add(s.id);
+      if (i < wireInfo.installed) wireSlotIds.add(s.id);
+      if (i < poweredLimit) poweredSlotIds.add(s.id);
+    }
+
+    // Count actively staffed (assigned, powered, wired & NOT training) slots per stage (O(N))
     const empById = new Map();
     f.employees.forEach((e) => empById.set(e.id, e));
     const activeByStage = { cutting: 0, stitching: 0, soling: 0, finishing: 0 };
     const workingEmps = [];
     let workingSlots = 0;
-    (f.machineSlots || []).forEach((slot) => {
+    slots.forEach((slot) => {
+      if (!poweredSlotIds.has(slot.id)) return;
       if (!slot.assignedEmployeeId || slot.broken || slot.needsRenew) return;
       const emp = empById.get(slot.assignedEmployeeId);
       if (!emp || emp.training) return;
@@ -484,13 +505,16 @@
       workingEmps.push({ emp, stage: slot.type });
     });
 
-    // Shoe 4-stage line requires at least 1 actively staffed machine in EACH stage
+    const unpoweredSlots = Math.max(0, totalMachines - Math.min(elecInfo.installed, wireInfo.installed));
+    const infraAllCovered = elecInfo.covered && wireInfo.covered;
+
+    // Shoe 4-stage line requires at least 1 actively staffed powered+wired machine in EACH stage
     const allStagesStaffed = MACHINE_ORDER.every((id) => activeByStage[id] >= 1);
 
     const checks = {
       space: Boolean(space),
-      electricity: powerActive,
-      wiring: wireInfo.covered,
+      electricity: gridOn,
+      wiring: wiringOn,
       machines: allTypes,
       employees: allStagesStaffed,
       materials: (f.materials[mat.id] || 0) >= 1
@@ -536,7 +560,15 @@
       mat,
       checks,
       isRunning,
-      powerActive,
+      powerActive: gridOn,
+      elecInfo,
+      wireInfo,
+      poweredLimit,
+      elecSlotIds,
+      wireSlotIds,
+      poweredSlotIds,
+      unpoweredSlots,
+      infraAllCovered,
       totalMachines,
       workingSlots,
       idleEmployees: f.employees.filter((e) => !e.training && !e.assignedMachineId).length,
@@ -652,7 +684,8 @@
       f.employees.forEach((e) => wearEmpById.set(e.id, e));
       f.machineSlots.forEach((slot) => {
         const e = slot.assignedEmployeeId ? wearEmpById.get(slot.assignedEmployeeId) : null;
-        const slotRunning = Boolean(r && r.isRunning && e && !e.training && !slot.broken && !slot.needsRenew);
+        const slotPowered = r && r.poweredSlotIds ? r.poweredSlotIds.has(slot.id) : false;
+        const slotRunning = Boolean(r && r.isRunning && slotPowered && e && !e.training && !slot.broken && !slot.needsRenew);
         if (!slotRunning) {
           slot.lastWearDay = clock.day;
           return;
@@ -1096,15 +1129,17 @@
 
   function renderHeaderSummary(f, r) {
     const netProfit = C.roundMoney((f.totalRevenue || 0) - (f.totalExpenses || 0));
+    const powerPartial = r.checks.electricity && r.checks.wiring && !r.infraAllCovered;
+    const connectedCount = Math.min(r.elecInfo ? r.elecInfo.installed : 0, r.wireInfo ? r.wireInfo.installed : 0, r.totalMachines || 0);
     const chips = [
-      { label: 'Space', ok: r.checks.space, tab: 'space' },
-      { label: 'Power', ok: r.checks.electricity && r.checks.wiring, tab: 'power' },
-      { label: '4 Machines', ok: r.checks.machines, tab: 'machines' },
-      { label: '4 Stages Staffed', ok: r.checks.employees, tab: 'floor' },
-      { label: 'Material', ok: r.checks.materials, tab: 'materials' }
+      { label: 'Space', ok: r.checks.space, partial: false, tab: 'space' },
+      { label: powerPartial ? `Power (${connectedCount}/${r.totalMachines})` : 'Power', ok: r.checks.electricity && r.checks.wiring && !powerPartial, partial: powerPartial, tab: 'power' },
+      { label: '4 Machines', ok: r.checks.machines, partial: false, tab: 'machines' },
+      { label: '4 Stages Staffed', ok: r.checks.employees, partial: false, tab: 'floor' },
+      { label: 'Material', ok: r.checks.materials, partial: false, tab: 'materials' }
     ].map((c) => `
       <button type="button" class="tag ${c.ok ? 'tag-green' : 'tag-amber'}" data-shoe-tab="${c.tab}" style="cursor:pointer;">
-        ${c.ok ? '✓' : '•'} ${c.label}
+        ${c.ok ? '✓' : c.partial ? '◐' : '•'} ${c.label}
       </button>
     `).join('');
 
@@ -1201,14 +1236,25 @@
       `;
     }).join('');
 
+    const connectedCount = Math.min(r.elecInfo ? r.elecInfo.installed : 0, r.wireInfo ? r.wireInfo.installed : 0, totalMachines);
+    const powerBadgeLabel = r.infraAllCovered
+      ? 'Fully Powered'
+      : (r.checks.electricity && r.checks.wiring && connectedCount > 0)
+        ? `Partial (${connectedCount}/${totalMachines} Running)`
+        : 'Setup Required';
+    const powerNoteHtml = (!r.infraAllCovered && r.checks.electricity && r.checks.wiring && connectedCount > 0)
+      ? `<div class="text-muted" style="font-size:12px;margin-top:4px;">${connectedCount} connected machine${connectedCount === 1 ? '' : 's'} keep running. Upgrade to power ${r.unpoweredSlots} new machine${r.unpoweredSlots === 1 ? '' : 's'}.</div>`
+      : '';
+
     return `
       <div class="stack-md">
         <div class="card" style="padding:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <div>
             <strong style="font-size:14px;">Power &amp; Wiring Department</strong>
-            <div class="text-muted tabular" style="font-size:12px;">Total machines: ${totalMachines} · Daily bill: ${U.formatMoney(r.dailyElectricity)}/d</div>
+            <div class="text-muted tabular" style="font-size:12px;">Total machines: ${totalMachines} · Connected: ${connectedCount} · Daily bill: ${U.formatMoney(r.dailyElectricity)}/d</div>
+            ${powerNoteHtml}
           </div>
-          <span class="tag ${r.checks.electricity && r.checks.wiring ? 'tag-green' : 'tag-amber'}">${r.checks.electricity && r.checks.wiring ? 'Fully Powered' : 'Upgrade Required'}</span>
+          <span class="tag ${r.infraAllCovered ? 'tag-green' : 'tag-amber'}">${powerBadgeLabel}</span>
         </div>
         <div class="stack-md">${infraHtml}</div>
       </div>
@@ -1282,7 +1328,10 @@
     const freeEmps = f.employees
       .filter((e) => !e.assignedMachineId)
       .sort((a, b) => inferEmployeeMeta(b).level - inferEmployeeMeta(a).level);
-    const emptySlots = f.machineSlots.filter((s) => !s.assignedEmployeeId && !s.broken && !s.needsRenew);
+    const r = getRates(f);
+    const emptySlots = f.machineSlots
+      .filter((s) => !s.assignedEmployeeId && !s.broken && !s.needsRenew)
+      .sort((a, b) => (r.poweredSlotIds.has(b.id) ? 1 : 0) - (r.poweredSlotIds.has(a.id) ? 1 : 0));
     const used = new Set();
     let pairs = 0;
     // Pass 1: Match specialist role to machine stage
@@ -1522,7 +1571,7 @@
 
     const filtered = f.machineSlots.filter((slot) => {
       if (floorTypeFilter !== 'all' && slot.type !== floorTypeFilter) return false;
-      if (floorFilter === 'active') return Boolean(slot.assignedEmployeeId && !slot.broken && !slot.needsRenew);
+      if (floorFilter === 'active') return Boolean(r.poweredSlotIds.has(slot.id) && slot.assignedEmployeeId && !slot.broken && !slot.needsRenew);
       if (floorFilter === 'empty') return !slot.assignedEmployeeId;
       if (floorFilter === 'broken') return Boolean(slot.broken);
       if (floorFilter === 'renew') return Boolean(slot.needsRenew);
@@ -1558,17 +1607,23 @@
     const tableRows = visibleSlots.map((slot) => {
       const mDef = MACHINES[slot.type];
       const assigned = slot.assignedEmployeeId ? empById.get(slot.assignedEmployeeId) : null;
-      const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && r.powerActive && (f.materials[r.mat.id] || 0) >= 1);
+      const hasElec = r.elecSlotIds.has(slot.id);
+      const hasWire = r.wireSlotIds.has(slot.id);
+      const slotPowered = r.poweredSlotIds.has(slot.id);
+      const isWorking = Boolean(assigned && !assigned.training && !slot.broken && !slot.needsRenew && slotPowered && (f.materials[r.mat.id] || 0) >= 1);
       const mBase = (mDef && mDef.baseCost) || 2000;
       const renewCost = Math.round(mBase * 0.5);
       const sellVal = Math.round(mBase * Math.max(10, 100 - Math.min(100, Math.floor(slot.workingDays || 0))) / 100);
+      const noInfraLabel = (!hasElec && !hasWire) ? 'No Power/Wire' : !hasElec ? 'No Power' : 'No Wire';
       const statusTag = slot.broken
         ? `<span class="tag tag-red">Broken</span>`
         : slot.needsRenew
           ? `<span class="tag tag-red">Renew (100d)</span>`
-          : assigned
-            ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
-            : `<span class="tag tag-red">Empty</span>`;
+          : (!hasElec || !hasWire)
+            ? `<span class="tag tag-amber">${noInfraLabel}</span>`
+            : assigned
+              ? (assigned.training ? `<span class="tag tag-amber">Training</span>` : isWorking ? `<span class="tag tag-green">Active</span>` : `<span class="tag tag-amber">Off</span>`)
+              : `<span class="tag tag-red">Empty</span>`;
 
       const maintenanceHtml = slot.broken
         ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-repair="${slot.id}" ${state.cash >= slot.repairCost ? '' : 'disabled'}>Repair · ${U.formatMoney(slot.repairCost)}</button>`

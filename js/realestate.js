@@ -80,8 +80,8 @@
   ];
 
   const ui = {
-    section: 'explore', // 'explore' | 'my'
-    tab: 'rare', // 'rare' | 'vip' | 'all' | 'india' | 'state:<name>' | 'state:__other__' | 'country:<name>' | 'country:__other__'
+    section: 'map', // 'map' | 'explore' | 'my'
+    tab: 'all', // 'all' | 'rare' | 'vip' | 'india' | 'state:<name>' | 'state:__other__' | 'country:<name>' | 'country:__other__'
     search: '',
     category: 'all',
     sort: 'price_asc',
@@ -1465,9 +1465,9 @@
     const exploreToolbarHtml = `
       <section class="re-toolbar re-toolbar-compact">
         <div class="re-seg-tabs re-seg-tabs-compact" role="tablist" aria-label="Explore shortcuts">
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'all' ? ' active' : ''}" data-re-tab="all">All (${locCounts.exploreTotal})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'rare' ? ' active' : ''}" data-re-tab="rare">Rare (${locCounts.rareCount})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'vip' ? ' active' : ''}" data-re-tab="vip">VIP (${locCounts.vipCount})</button>
-          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.tab === 'all' ? ' active' : ''}" data-re-tab="all">All (${locCounts.exploreTotal})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${isIndiaSelected ? ' active' : ''}" data-re-tab="india">India (${locCounts.indiaCount})</button>
           ${TOP_GLOBAL_COUNTRIES.map((country) => {
             const key = `country:${country}`;
@@ -1514,11 +1514,11 @@
       <section class="re-toolbar re-toolbar-compact">
         <div class="re-seg-tabs re-seg-tabs-compact re-owned-tabs" role="tablist" aria-label="My property filters">
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'all' ? ' active' : ''}" data-re-owned-tab="all">All (${ownedCounts.all})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'rare' ? ' active' : ''}" data-re-owned-tab="rare">Rare (${ownedCounts.rare})</button>
+          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'vip' ? ' active' : ''}" data-re-owned-tab="vip">VIP (${ownedCounts.vip})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'rented' ? ' active' : ''}" data-re-owned-tab="rented">On Rent (${ownedCounts.rented})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'listed' ? ' active' : ''}" data-re-owned-tab="listed">Listed (${ownedCounts.listed})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'vacant' ? ' active' : ''}" data-re-owned-tab="vacant">Not Listed (${ownedCounts.vacant})</button>
-          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'rare' ? ' active' : ''}" data-re-owned-tab="rare">Rare (${ownedCounts.rare})</button>
-          <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'vip' ? ' active' : ''}" data-re-owned-tab="vip">VIP (${ownedCounts.vip})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'india' ? ' active' : ''}" data-re-owned-tab="india">India (${ownedCounts.india})</button>
           <button type="button" class="re-seg-btn re-seg-btn-sm${ui.ownedTab === 'global' ? ' active' : ''}" data-re-owned-tab="global">Global (${ownedCounts.global})</button>
         </div>
@@ -1617,6 +1617,10 @@
         </section>
 
         <nav class="re-section-switch" role="tablist" aria-label="Real Estate sections">
+          <button type="button" class="re-section-btn${isMapSection ? ' active' : ''}" data-re-section="map" role="tab" aria-selected="${isMapSection}">
+            <span>World 3D</span>
+            <span class="re-section-count tabular">1,000</span>
+          </button>
           <button type="button" class="re-section-btn${!isMySection && !isMapSection ? ' active' : ''}" data-re-section="explore" role="tab" aria-selected="${!isMySection && !isMapSection}">
             <span>Explore</span>
             <span class="re-section-count tabular" id="re-sec-count-explore">${locCounts.exploreTotal.toLocaleString('en-US')}</span>
@@ -1624,10 +1628,6 @@
           <button type="button" class="re-section-btn${isMySection ? ' active' : ''}" data-re-section="my" role="tab" aria-selected="${isMySection}">
             <span>My Property</span>
             <span class="re-section-count tabular" id="re-sec-count-my">${ownedCounts.all.toLocaleString('en-US')}</span>
-          </button>
-          <button type="button" class="re-section-btn${isMapSection ? ' active' : ''}" data-re-section="map" role="tab" aria-selected="${isMapSection}">
-            <span>World 3D</span>
-            <span class="re-section-count tabular">1,000</span>
           </button>
         </nav>
 
