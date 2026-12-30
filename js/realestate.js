@@ -1249,6 +1249,80 @@
     root.appendChild(backdrop);
   }
 
+  function openCityPropertiesModal(app, locationInfo) {
+    const root = document.getElementById('modal-root');
+    if (!root || !locationInfo || !Array.isArray(locationInfo.props) || !locationInfo.props.length) return;
+
+    const state = app.state;
+    const re = ensureRealEstate(state);
+    const props = locationInfo.props;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+
+    const close = () => {
+      backdrop.classList.add('modal-closing');
+      setTimeout(() => {
+        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+      }, 160);
+    };
+
+    const rowsHtml = props.map((prop) => {
+      const owned = Boolean(re.owned[prop.id]);
+      const tierClass = owned ? 'is-owned' : prop.tier === 'rare' ? 'is-rare' : prop.tier === 'vip' ? 'is-vip' : 'is-standard';
+      const tierLabel = owned ? 'Owned' : prop.tier === 'rare' ? 'Rare' : prop.tier === 'vip' ? 'VIP' : 'Standard';
+      const priceLabel = formatPropertyMoney(prop, prop.price);
+      return `
+        <button type="button" class="re-city-row ${tierClass}" data-city-prop-id="${U.escapeHtml(prop.id)}">
+          <span class="re-city-dot" aria-hidden="true"></span>
+          <span class="re-city-info">
+            <span class="re-city-name">${U.escapeHtml(prop.name)}</span>
+            <span class="re-city-meta tabular">${D.formatSlotNumber(prop.slot)} · ${U.escapeHtml(prop.category)} · ${prop.sqft.toLocaleString('en-US')} sq ft</span>
+          </span>
+          <span class="re-city-right tabular">
+            <span class="re-city-tier">${tierLabel}</span>
+            <span class="re-city-price">${U.escapeHtml(priceLabel)}</span>
+          </span>
+        </button>
+      `;
+    }).join('');
+
+    backdrop.innerHTML = `
+      <div class="modal-card re-modal-card" role="dialog" aria-modal="true" aria-label="${U.escapeHtml(locationInfo.city)} properties">
+        <div class="modal-header">
+          <div style="min-width:0;">
+            <h3>${U.escapeHtml(locationInfo.city)}, ${U.escapeHtml(locationInfo.country)}</h3>
+            <div class="re-modal-meta tabular" style="margin-top:2px;">
+              <span>${props.length} properties at this location</span>
+            </div>
+          </div>
+          <button type="button" class="icon-btn" data-close aria-label="Close">${U.icon('x')}</button>
+        </div>
+        <div class="modal-body">
+          <div class="re-city-list">${rowsHtml}</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close>Close</button>
+        </div>
+      </div>
+    `;
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop || e.target.closest('[data-close]')) close();
+    });
+
+    backdrop.querySelectorAll('[data-city-prop-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = btn.getAttribute('data-city-prop-id');
+        if (!pid) return;
+        close();
+        openPropertyModal(app, pid);
+      });
+    });
+
+    root.innerHTML = '';
+    root.appendChild(backdrop);
+  }
+
   function renderCard(prop, entry, state, cardIdx, currentDay) {
     const rare = isRareProperty(prop);
     const balance = getPropertyBalance(state, prop);
@@ -1668,6 +1742,7 @@
           app,
           initialFilter: 'all',
           onSelectProperty: (propId) => openPropertyModal(app, propId),
+          onSelectLocation: (locInfo) => openCityPropertiesModal(app, locInfo),
           getOwnedMap: () => ensureRealEstate(app.state).owned,
           formatPrice: (prop) => formatPropertyMoney(prop, prop.price)
         });

@@ -24,11 +24,63 @@
   const MIN_MACHINE_LOAN = 100;
   const MAX_CATCHUP_MONTHS = 120;
 
+  // Finance — Player acts as a finance company, lending cash to others for monthly EMI
+  const LEND_ANNUAL_RATE = 0.08;
+  const FINANCE_RATE_OPTIONS = [0.08];
+  const LEND_MIN_AMOUNT = 100;
+  const FINANCE_TERM_MONTHS = [6, 12, 24, 36]; // game months (30 game days each)
+  const DEFAULT_FINANCE_MONTHS = 12;
+  const LEND_TERMS_DAYS = FINANCE_TERM_MONTHS.map((m) => m * DAYS_PER_MONTH);
+  const DEFAULT_LEND_DAYS = DEFAULT_FINANCE_MONTHS * DAYS_PER_MONTH;
+  const LEND_BORROWERS = [
+    'Apex Traders',
+    'Mehta Textiles',
+    'Orbit Logistics',
+    'Nova Retail',
+    'Solis Farms',
+    'Veridian Tech',
+    'Kiran Motors',
+    'Harbor Foods',
+    'Crestline Builders',
+    'Zenith Solar'
+  ];
+
   function getCurrentGameDay(state) {
     if (state && state.account && state.account.createdAt) {
       return C.getGameClock(state.account.createdAt).day;
     }
     return 1;
+  }
+
+  function calcFinanceEmi(rawAmount, rawMonths, rawRate) {
+    const principal = Math.max(0, Math.round(Number(rawAmount) || 0));
+    const termMonths = FINANCE_TERM_MONTHS.includes(Number(rawMonths)) ? Number(rawMonths) : DEFAULT_FINANCE_MONTHS;
+    const annualRate = FINANCE_RATE_OPTIONS.includes(Number(rawRate)) ? Number(rawRate) : LEND_ANNUAL_RATE;
+    const monthlyRate = annualRate / 12;
+    if (principal <= 0) {
+      return {
+        principal: 0,
+        termMonths,
+        termDays: termMonths * DAYS_PER_MONTH,
+        annualRate,
+        monthlyEmi: 0,
+        totalInterest: 0,
+        totalReturn: 0
+      };
+    }
+    const pow = Math.pow(1 + monthlyRate, termMonths);
+    const monthlyEmi = Math.max(1, Math.round((principal * monthlyRate * pow) / (pow - 1)));
+    const totalReturn = monthlyEmi * termMonths;
+    const totalInterest = Math.max(0, totalReturn - principal);
+    return {
+      principal,
+      termMonths,
+      termDays: termMonths * DAYS_PER_MONTH,
+      annualRate,
+      monthlyEmi,
+      totalInterest,
+      totalReturn
+    };
   }
 
   function ensureLoanState(state) {
@@ -37,6 +89,248 @@
       state.loanReserve = 0;
     }
     state.loanReserve = C.roundMoney(state.loanReserve);
+    if (!state.lending || typeof state.lending !== 'object') {
+      state.lending = { notes: [], totalInterestEarned: 0 };
+    }
+    if (!Array.isArray(state.lending.notes)) state.lending.notes = [];
+    if (!Number.isFinite(Number(state.lending.totalInterestEarned)) || Number(state.lending.totalInterestEarned) < 0) {
+      state.lending.totalInterestEarned = 0;
+    }
+    // Migrate legacy interest-only lending notes into EMI finance loans seamlessly
+    state.lending.notes.forEach((n) => {
+      if (!n || n.isEmi) return;
+      const principal = Math.max(0, C.roundMoney(n.principal || 0));
+      const oldInterest = Math.max(0, Math.floor(Number(n.accruedInterest) || 0));
+      if (oldInterest > 0) {
+        state.cash = C.roundMoney((Number(state.cash) || 0) + oldInterest);
+        state.lifetimeEarnings = C.roundMoney((Number(state.lifetimeEarnings) || 0) + oldInterest);
+        state.lending.totalInterestEarned = C.roundMoney((Number(state.lending.totalInterestEarned) || 0) + oldInterest);
+      }
+      const rate = FINANCE_RATE_OPTIONS.includes(Number(n.annualRate)) ? Number(n.annualRate) : 0.08;
+      const estMonths = Math.max(6, Math.round((Number(n.termDays) || 90) / DAYS_PER_MONTH));
+      const termMonths = FINANCE_TERM_MONTHS.includes(estMonths) ? estMonths : DEFAULT_FINANCE_MONTHS;
+      const calc = calcFinanceEmi(principal, termMonths, rate);
+      n.isEmi = true;
+      n.annualRate = rate;
+      n.termMonths = termMonths;
+      n.termDays = termMonths * DAYS_PER_MONTH;
+      n.remainingPrincipal = principal;
+      n.monthlyEmi = calc.monthlyEmi;
+      n.totalReturn = calc.totalReturn;
+      n.totalInterest = calc.totalInterest;
+      n.paidMonths = 0;
+      n.totalReceived = 0;
+      n.collectedInterest = C.roundMoney((Number(n.collectedInterest) || 0) + oldInterest);
+      n.accruedInterest = 0;
+      n.elapsedSec = 0;
+    });
+  }
+
+  function calcLendingPreview(rawAmount, rawDaysOrMonths, rawRate) {
+    const num = Number(rawDaysOrMonths) || DEFAULT_FINANCE_MONTHS;
+    const months = num >= 30 ? Math.round(num / DAYS_PER_MONTH) : num;
+    const calc = calcFinanceEmi(rawAmount, months, rawRate);
+    return {
+      principal: calc.principal,
+      termDays: calc.termDays,
+      termMonths: calc.termMonths,
+      annualRate: calc.annualRate,
+      monthlyEmi: calc.monthlyEmi,
+      monthlyInterest: Math.round(calc.totalInterest / Math.max(1, calc.termMonths)),
+      totalInterest: calc.totalInterest,
+      maturityTotal: calc.totalReturn
+    };
+  }
+
+  function getLendingSummary(state) {
+    ensureLoanState(state);
+    let totalLent = 0;
+    let remainingPrincipal = 0;
+    let monthlyEmiIncome = 0;
+    state.lending.notes.forEach((n) => {
+      totalLent += Number(n.principal) || 0;
+      remainingPrincipal += Math.max(0, Number(n.remainingPrincipal != null ? n.remainingPrincipal : n.principal) || 0);
+      monthlyEmiIncome += Math.max(0, Number(n.monthlyEmi) || 0);
+    });
+    return {
+      count: state.lending.notes.length,
+      totalLent: C.roundMoney(totalLent),
+      remainingPrincipal: C.roundMoney(remainingPrincipal),
+      monthlyIncome: C.roundMoney(monthlyEmiIncome),
+      monthlyEmiIncome: C.roundMoney(monthlyEmiIncome),
+      totalInterestEarned: C.roundMoney(state.lending.totalInterestEarned || 0)
+    };
+  }
+
+  function lendCash(app, rawAmount, rawMonths, rawRate) {
+    if (!app || !app.state) return { ok: false, reason: 'no_state' };
+    const state = app.state;
+    ensureLoanState(state);
+    const amount = Math.round(Number(rawAmount) || 0);
+    if (!Number.isFinite(amount) || amount < LEND_MIN_AMOUNT) return { ok: false, reason: 'below_min' };
+    if (amount > (Number(state.cash) || 0)) return { ok: false, reason: 'insufficient_cash' };
+
+    const num = Number(rawMonths) || DEFAULT_FINANCE_MONTHS;
+    const termMonths = FINANCE_TERM_MONTHS.includes(num >= 30 ? Math.round(num / DAYS_PER_MONTH) : num)
+      ? (num >= 30 ? Math.round(num / DAYS_PER_MONTH) : num)
+      : DEFAULT_FINANCE_MONTHS;
+    const annualRate = FINANCE_RATE_OPTIONS.includes(Number(rawRate)) ? Number(rawRate) : LEND_ANNUAL_RATE;
+    const calc = calcFinanceEmi(amount, termMonths, annualRate);
+    const currentDay = getCurrentGameDay(state);
+    const borrower = LEND_BORROWERS[Math.floor(Math.random() * LEND_BORROWERS.length)];
+
+    state.cash = C.roundMoney(state.cash - amount);
+    const note = {
+      id: 'fin_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      isEmi: true,
+      borrower,
+      principal: amount,
+      remainingPrincipal: amount,
+      annualRate,
+      termMonths,
+      termDays: termMonths * DAYS_PER_MONTH,
+      monthlyEmi: calc.monthlyEmi,
+      totalInterest: calc.totalInterest,
+      totalReturn: calc.totalReturn,
+      paidMonths: 0,
+      totalReceived: 0,
+      collectedInterest: 0,
+      startDay: currentDay,
+      maturityDay: currentDay + termMonths * DAYS_PER_MONTH,
+      elapsedSec: 0,
+      createdAt: Date.now()
+    };
+    state.lending.notes.unshift(note);
+
+    const ratePct = Math.round(annualRate * 100);
+    S.addLedgerEntry(state, 'upgrade', 'Finance Loan Given', `${borrower} · ${termMonths}m @ ${ratePct}% · EMI ${U.formatSmartMoney(calc.monthlyEmi)}`, -amount, 'usd');
+    U.playSound('success');
+    if (U.showToast) {
+      U.showToast('Finance Loan Given', `${U.formatSmartMoney(amount)} to ${borrower} · EMI ${U.formatSmartMoney(calc.monthlyEmi)}/mo`, 'success');
+    }
+    S.recordHistorySnapshot(state, true);
+    app.onStateChanged();
+    return { ok: true, note };
+  }
+
+  function collectLendingInterest(app, noteId) {
+    // Kept for backward compatibility; EMI loans auto-pay monthly into cash
+    void app; void noteId;
+    return { ok: false };
+  }
+
+  function withdrawLendingNote(app, noteId) {
+    if (!app || !app.state) return { ok: false };
+    const state = app.state;
+    ensureLoanState(state);
+    const idx = state.lending.notes.findIndex((n) => n.id === noteId);
+    if (idx < 0) return { ok: false };
+    const note = state.lending.notes[idx];
+    state.lending.notes.splice(idx, 1);
+
+    const principalBack = Math.max(0, C.roundMoney(note.remainingPrincipal != null ? note.remainingPrincipal : note.principal));
+    state.cash = C.roundMoney(state.cash + principalBack);
+
+    S.addLedgerEntry(
+      state,
+      'task',
+      'Finance Loan Closed',
+      `${note.borrower} · ${note.paidMonths || 0}/${note.termMonths || 12} EMI paid`,
+      principalBack,
+      'usd'
+    );
+    U.playSound('success');
+    if (U.showToast) {
+      U.showToast('Loan Closed Early', `+${U.formatSmartMoney(principalBack)} principal returned`, 'success');
+    }
+    S.recordHistorySnapshot(state, true);
+    app.onStateChanged();
+    return { ok: true, total: principalBack, interest: 0 };
+  }
+
+  function tickLending(app, elapsedSec) {
+    if (!app || !app.state || elapsedSec <= 0) return false;
+    const state = app.state;
+    ensureLoanState(state);
+    if (state.lending.notes.length === 0) return false;
+
+    const secondsPerDay = (C.MS_PER_GAME_DAY || 600000) / 1000;
+    const monthSec = DAYS_PER_MONTH * secondsPerDay;
+    const active = [];
+    let changed = false;
+    let totalEmisPaid = 0;
+    let totalCashIn = 0;
+    let completedCount = 0;
+
+    state.lending.notes.forEach((n) => {
+      const termMonths = Math.max(1, Number(n.termMonths) || DEFAULT_FINANCE_MONTHS);
+      const monthlyRate = (Number(n.annualRate) || LEND_ANNUAL_RATE) / 12;
+      const totalTermSec = termMonths * monthSec;
+      const prevElapsed = Math.max(0, Number(n.elapsedSec) || 0);
+      n.elapsedSec = Math.min(totalTermSec, prevElapsed + elapsedSec);
+
+      let safety = 0;
+      while (
+        n.paidMonths < termMonths &&
+        n.elapsedSec + 0.001 >= (n.paidMonths + 1) * monthSec &&
+        safety < MAX_CATCHUP_MONTHS
+      ) {
+        safety++;
+        const remP = Math.max(0, Number(n.remainingPrincipal) || 0);
+        const isLast = (n.paidMonths + 1) >= termMonths;
+        const interestPart = Math.max(0, Math.round(remP * monthlyRate));
+        let emiPay = Math.max(1, Number(n.monthlyEmi) || Math.round(remP + interestPart));
+        let principalPart;
+        if (isLast) {
+          principalPart = remP;
+          emiPay = Math.max(1, Math.round(remP + interestPart));
+        } else {
+          principalPart = Math.min(remP, Math.max(0, emiPay - interestPart));
+          if (principalPart >= remP) emiPay = Math.round(remP + interestPart);
+        }
+
+        n.remainingPrincipal = Math.max(0, C.roundMoney(remP - principalPart));
+        n.paidMonths = (Number(n.paidMonths) || 0) + 1;
+        n.totalReceived = C.roundMoney((Number(n.totalReceived) || 0) + emiPay);
+        n.collectedInterest = C.roundMoney((Number(n.collectedInterest) || 0) + interestPart);
+
+        state.cash = C.roundMoney((Number(state.cash) || 0) + emiPay);
+        if (interestPart > 0) {
+          state.lifetimeEarnings = C.roundMoney((Number(state.lifetimeEarnings) || 0) + interestPart);
+          state.lending.totalInterestEarned = C.roundMoney((Number(state.lending.totalInterestEarned) || 0) + interestPart);
+        }
+
+        S.addLedgerEntry(
+          state,
+          'task',
+          'EMI Received',
+          `${n.borrower} · ${n.paidMonths}/${termMonths} (+${U.formatSmartMoney(interestPart)} profit)`,
+          emiPay,
+          'usd'
+        );
+        totalEmisPaid++;
+        totalCashIn += emiPay;
+        changed = true;
+      }
+
+      if (n.paidMonths >= termMonths || n.remainingPrincipal <= 0) {
+        completedCount++;
+        changed = true;
+      } else {
+        active.push(n);
+      }
+    });
+
+    state.lending.notes = active;
+    if (totalEmisPaid > 0 && U.showToast) {
+      U.showToast(
+        completedCount > 0 ? 'Finance Loan Completed!' : 'EMI Received!',
+        `+${U.formatSmartMoney(totalCashIn)} (${totalEmisPaid} EMI${totalEmisPaid > 1 ? 's' : ''})`,
+        'success'
+      );
+      U.playSound(completedCount > 0 ? 'milestone' : 'success');
+    }
+    return changed;
   }
 
   function isPropertyLoan(loan) {
@@ -639,9 +933,206 @@
     return true;
   }
 
+  function showFinanceModal(app) {
+    const root = document.getElementById('modal-root');
+    if (!root || !app || !app.state) return;
+
+    const state = app.state;
+    ensureLoanState(state);
+    let selectedMonths = DEFAULT_FINANCE_MONTHS;
+    let selectedRate = LEND_ANNUAL_RATE;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    root.innerHTML = '';
+    root.appendChild(backdrop);
+
+    const renderFinance = () => {
+      const finSummary = getLendingSummary(state);
+      const availCash = Math.max(0, Math.floor(Number(state.cash) || 0));
+      const canLend = availCash >= LEND_MIN_AMOUNT;
+      const defaultAmt = canLend ? availCash : 0;
+      const secondsPerDay = (C.MS_PER_GAME_DAY || 600000) / 1000;
+      const monthSec = DAYS_PER_MONTH * secondsPerDay;
+
+      const notesHtml = state.lending.notes.length === 0
+        ? `<div class="loan-empty">No active loans given yet. Lend cash to earn monthly EMI payments.</div>`
+        : state.lending.notes.map((n) => {
+            const termM = Math.max(1, Number(n.termMonths) || DEFAULT_FINANCE_MONTHS);
+            const paidM = Math.min(termM, Number(n.paidMonths) || 0);
+            const pct = Math.min(100, Math.round((paidM / termM) * 100));
+            const nextDueSec = (paidM + 1) * monthSec;
+            const daysLeft = Math.max(0, Math.ceil((nextDueSec - (Number(n.elapsedSec) || 0)) / secondsPerDay));
+            const remP = Math.max(0, Math.round(n.remainingPrincipal != null ? n.remainingPrincipal : n.principal));
+            const ratePct = Math.round((Number(n.annualRate) || LEND_ANNUAL_RATE) * 100);
+            return `
+              <div class="loan-active-card is-lending">
+                <div class="loan-active-top">
+                  <div class="loan-active-meta">
+                    <strong>${U.escapeHtml(n.borrower)} · ${paidM}/${termM} EMI</strong>
+                    <span class="text-muted tabular">EMI ${U.formatSmartMoney(n.monthlyEmi)} · ${ratePct}% · Next ${daysLeft}d · Left ${U.formatSmartMoney(remP)}</span>
+                  </div>
+                  <div class="loan-active-btns">
+                    <button type="button" class="btn btn-sm btn-secondary" data-fin-close="${U.escapeHtml(n.id)}">
+                      Close (${U.formatSmartMoney(remP)})
+                    </button>
+                  </div>
+                </div>
+                <div class="loan-progress is-lend"><span style="width:${pct}%"></span></div>
+              </div>
+            `;
+          }).join('');
+
+      backdrop.innerHTML = `
+        <div class="modal-card loan-modal-card" role="dialog" aria-modal="true" aria-label="Finance">
+          <div class="modal-header">
+            <div class="loan-head-title">
+              <h3>Finance</h3>
+              <span class="loan-rate-tag">8% EMI Lending</span>
+            </div>
+            <button type="button" class="icon-btn" data-close aria-label="Close">${U.icon('x')}</button>
+          </div>
+          <div class="modal-body stack-md">
+            <div class="loan-kpi-3 tabular">
+              <div class="loan-kpi">
+                <span>Lent Out</span>
+                <strong>${U.formatSmartMoney(finSummary.remainingPrincipal)}</strong>
+              </div>
+              <div class="loan-kpi">
+                <span>EMI / mo</span>
+                <strong class="text-green">+${U.formatSmartMoney(finSummary.monthlyEmiIncome)}</strong>
+              </div>
+              <div class="loan-kpi">
+                <span>Profit</span>
+                <strong class="text-green">+${U.formatSmartMoney(finSummary.totalInterestEarned)}</strong>
+              </div>
+            </div>
+
+            <div class="stack-sm">
+              <div class="loan-lbl">Active Given Loans (${finSummary.count})</div>
+              ${notesHtml}
+            </div>
+
+            <div class="stack-sm">
+              <div class="loan-lbl-row">
+                <span class="loan-lbl">Lend Amount</span>
+                <span class="text-muted tabular" style="font-size:11px;">Cash ${U.formatSmartMoney(availCash)}</span>
+              </div>
+              <input type="number" id="fin-amount-input" class="input tabular" min="${LEND_MIN_AMOUNT}" max="${availCash}" step="50" value="${defaultAmt}" ${canLend ? '' : 'disabled'} />
+              <input type="range" id="fin-amount-range" class="loan-slider" min="${canLend ? LEND_MIN_AMOUNT : 0}" max="${availCash}" step="${Math.max(10, Math.floor((availCash - LEND_MIN_AMOUNT) / 100) || 1)}" value="${defaultAmt}" ${canLend ? '' : 'disabled'} />
+              <div class="loan-quick-row">
+                <button type="button" class="loan-chip" data-fin-pct="0.25" ${canLend ? '' : 'disabled'}>25%</button>
+                <button type="button" class="loan-chip" data-fin-pct="0.5" ${canLend ? '' : 'disabled'}>50%</button>
+                <button type="button" class="loan-chip" data-fin-pct="0.75" ${canLend ? '' : 'disabled'}>75%</button>
+                <button type="button" class="loan-chip" data-fin-pct="1" ${canLend ? '' : 'disabled'}>Max</button>
+              </div>
+
+              <div class="loan-lbl-row">
+                <span class="loan-lbl">Tenure</span>
+                <span class="text-muted tabular" style="font-size:11px;">${selectedMonths} EMIs · 30d each</span>
+              </div>
+              <div class="loan-quick-row">
+                ${FINANCE_TERM_MONTHS.map((m) => `<button type="button" class="loan-chip${selectedMonths === m ? ' active' : ''}" data-fin-months="${m}">${m} mo</button>`).join('')}
+              </div>
+
+              <div class="loan-summary-strip tabular">
+                <div class="is-emi"><span>EMI / mo</span><strong class="text-green" id="fin-calc-emi">$0</strong></div>
+                <div><span>Profit</span><strong class="text-amber" id="fin-calc-int">$0</strong></div>
+                <div><span>Total Return</span><strong class="text-green" id="fin-calc-total">$0</strong></div>
+              </div>
+
+              <button type="button" class="btn btn-primary btn-lg btn-block" id="fin-submit-btn" ${canLend ? '' : 'disabled'}>
+                ${canLend ? `Give Loan ${U.formatSmartMoney(defaultAmt)}` : `Need ${U.formatSmartMoney(LEND_MIN_AMOUNT)}+ Cash`}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      backdrop.querySelector('[data-close]').addEventListener('click', () => backdrop.remove());
+
+      const amtInput = backdrop.querySelector('#fin-amount-input');
+      const amtRange = backdrop.querySelector('#fin-amount-range');
+      const submitBtn = backdrop.querySelector('#fin-submit-btn');
+
+      const syncFin = (rawVal) => {
+        const amt = canLend ? Math.max(0, Math.min(availCash, Math.round(Number(rawVal) || 0))) : 0;
+        const calc = calcFinanceEmi(amt, selectedMonths, selectedRate);
+        const eEl = backdrop.querySelector('#fin-calc-emi');
+        const iEl = backdrop.querySelector('#fin-calc-int');
+        const tEl = backdrop.querySelector('#fin-calc-total');
+        if (eEl) eEl.textContent = `+${U.formatSmartMoney(calc.monthlyEmi)}`;
+        if (iEl) iEl.textContent = `+${U.formatSmartMoney(calc.totalInterest)}`;
+        if (tEl) tEl.textContent = U.formatSmartMoney(calc.totalReturn);
+        const valid = amt >= LEND_MIN_AMOUNT && amt <= availCash;
+        if (submitBtn) {
+          submitBtn.disabled = !valid;
+          submitBtn.textContent = valid ? `Give Loan ${U.formatSmartMoney(amt)}` : `Need ${U.formatSmartMoney(LEND_MIN_AMOUNT)}+ Cash`;
+        }
+      };
+
+      if (amtInput && amtRange) {
+        syncFin(amtInput.value);
+        amtInput.addEventListener('input', () => {
+          const v = Number(amtInput.value) || 0;
+          if (canLend) amtRange.value = String(Math.max(LEND_MIN_AMOUNT, Math.min(availCash, v)));
+          syncFin(v);
+        });
+        amtRange.addEventListener('input', () => {
+          amtInput.value = amtRange.value;
+          syncFin(amtRange.value);
+        });
+        backdrop.querySelectorAll('[data-fin-pct]').forEach((chip) => {
+          chip.addEventListener('click', () => {
+            if (!canLend) return;
+            const v = Math.max(LEND_MIN_AMOUNT, Math.floor(availCash * (Number(chip.getAttribute('data-fin-pct')) || 0)));
+            amtInput.value = String(v);
+            amtRange.value = String(v);
+            syncFin(v);
+          });
+        });
+      }
+
+      backdrop.querySelectorAll('[data-fin-months]').forEach((b) => {
+        b.addEventListener('click', () => {
+          selectedMonths = Number(b.getAttribute('data-fin-months')) || DEFAULT_FINANCE_MONTHS;
+          backdrop.querySelectorAll('[data-fin-months]').forEach((x) => x.classList.toggle('active', Number(x.getAttribute('data-fin-months')) === selectedMonths));
+          backdrop.querySelectorAll('.loan-lbl-row').forEach((row) => {
+            const lbl = row.querySelector('.loan-lbl');
+            const val = row.querySelector('span:last-child');
+            if (lbl && val && lbl.textContent.includes('Tenure')) val.textContent = `${selectedMonths} EMIs · 30d each`;
+          });
+          syncFin(amtInput ? amtInput.value : 0);
+        });
+      });
+
+      backdrop.querySelectorAll('[data-fin-close]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const res = withdrawLendingNote(app, b.getAttribute('data-fin-close'));
+          if (res.ok) renderFinance();
+        });
+      });
+
+      if (submitBtn && amtInput) {
+        submitBtn.addEventListener('click', () => {
+          const res = lendCash(app, amtInput.value, selectedMonths, selectedRate);
+          if (res.ok) renderFinance();
+        });
+      }
+    };
+
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
+    renderFinance();
+  }
+
   function showLoanModal(app, initialTab) {
     const root = document.getElementById('modal-root');
     if (!root || !app || !app.state) return;
+
+    if (initialTab === 'lend') {
+      showFinanceModal(app);
+      return;
+    }
 
     const state = app.state;
     const summary = getLoanSummary(state);
@@ -679,7 +1170,7 @@
         const minTopUp = isMach ? MIN_MACHINE_LOAN : MIN_PROPERTY_LOAN;
         const canTopUp = maxTopUp >= minTopUp;
         const isTopUpOpen = topUpLoanId === l.id && canTopUp;
-        const defTopUp = canTopUp ? Math.min(maxTopUp, Math.max(minTopUp, Math.round(maxTopUp * 0.5))) : 0;
+        const defTopUp = canTopUp ? maxTopUp : 0;
 
         const topUpPanelHtml = isTopUpOpen ? `
           <div class="loan-topup-panel stack-sm">
@@ -767,7 +1258,7 @@
       if (summary.loanableProps.length === 0 || summary.availableToBorrow < MIN_PROPERTY_LOAN) {
         return `<div class="loan-empty">${summary.loanableProps.length === 0 ? 'Buy a USD property first.' : `Limit reached (90% max: ${U.formatSmartMoney(summary.maxTotalLoan)}).`}</div>`;
       }
-      const defAmt = Math.min(summary.availableToBorrow, Math.max(MIN_PROPERTY_LOAN, Math.round(summary.availableToBorrow * 0.5)));
+      const defAmt = summary.availableToBorrow;
       return `
         <div class="stack-sm">
           <div class="loan-lbl-row">
@@ -850,6 +1341,7 @@
       `;
     };
 
+
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
     root.innerHTML = '';
@@ -857,10 +1349,10 @@
 
     const renderModal = () => {
       backdrop.innerHTML = `
-        <div class="modal-card loan-modal-card" role="dialog" aria-modal="true" aria-label="Loans">
+        <div class="modal-card loan-modal-card" role="dialog" aria-modal="true" aria-label="Get Loan">
           <div class="modal-header">
             <div class="loan-head-title">
-              <h3>Loans</h3>
+              <h3>Get Loan</h3>
               <span class="loan-rate-tag">8% Bank EMI</span>
             </div>
             <button type="button" class="icon-btn" data-close aria-label="Close">${U.icon('x')}</button>
@@ -1048,7 +1540,7 @@
           amountRange.max = String(currentMaxLoan);
           amountRange.step = String(Math.max(10, Math.floor((currentMaxLoan - MIN_MACHINE_LOAN) / 100) || 1));
           const cur = Number(amountInput.value) || 0;
-          const next = !ok ? 0 : (autoFill || cur < MIN_MACHINE_LOAN || cur > currentMaxLoan ? Math.max(MIN_MACHINE_LOAN, Math.round(currentMaxLoan * 0.5)) : cur);
+          const next = !ok ? 0 : (autoFill || cur < MIN_MACHINE_LOAN || cur > currentMaxLoan ? currentMaxLoan : cur);
           amountInput.value = String(next);
           amountRange.value = String(next);
           syncCalc(next);
@@ -1145,6 +1637,7 @@
         acceptChk.addEventListener('change', () => syncCalc(amountInput ? amountInput.value : 0));
       }
 
+
       if (submitBtn && amountInput) {
         submitBtn.addEventListener('click', () => {
           if (!acceptChk || !acceptChk.checked) return;
@@ -1180,6 +1673,20 @@
     topUpLoan,
     checkLoans,
     repayLoanFull,
-    showLoanModal
+    showLoanModal,
+    showFinanceModal,
+    // Finance (EMI Lending) exports
+    LEND_ANNUAL_RATE,
+    FINANCE_RATE_OPTIONS,
+    FINANCE_TERM_MONTHS,
+    LEND_MIN_AMOUNT,
+    LEND_TERMS_DAYS,
+    calcFinanceEmi,
+    calcLendingPreview,
+    getLendingSummary,
+    lendCash,
+    collectLendingInterest,
+    withdrawLendingNote,
+    tickLending
   };
 })(window);

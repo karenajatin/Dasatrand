@@ -326,7 +326,7 @@
         } else if (name === 'Real Estate') {
           app.navigate('realestate');
         } else if (name === 'Finance') {
-          app.showLoanModal();
+          app.showFinanceModal();
         } else {
           U.showToast(name, 'Coming next', 'info');
         }

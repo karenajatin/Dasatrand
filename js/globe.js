@@ -15,13 +15,13 @@ const INITIAL_ZOOM = 1.12;
 const BASE_SPHERE_FACTOR = 0.36;
 const DEG = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
-const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
-// Real Earth axial tilt (23.4°) & calm rotation speed (degrees / second)
-const EARTH_TILT_RAD = 23.4 * DEG;
-const TILT_COS = Math.cos(EARTH_TILT_RAD);
-const TILT_SIN = Math.sin(EARTH_TILT_RAD);
+// Earth axial tilt (-23.4° counter-clockwise = North Pole tilted cleanly to the LEFT)
+const REST_TILT_RAD = -23.4 * DEG;
+const REST_LAT = 18;
+const MAX_TILT_RAD = 58 * DEG;
 const AUTO_ROTATE_DPS = 2.8;
+const RETURN_DELAY_MS = 900;
 
 // Exact tier colors synced with Real Estate cards & legend swatches
 const TIER_COLORS = {
@@ -31,12 +31,12 @@ const TIER_COLORS = {
   standard: '#38bdf8'  // Sky Blue
 };
 
-// Small, crisp constant screen-space dot sizes (CSS px — NEVER scale on zoom!)
+// Crisp, clear constant screen-space dot sizes (CSS px — NEVER scale on zoom!)
 const DOT_SIZES_PX = {
-  owned: 9.8,
-  rare: 8.8,
-  vip: 8.0,
-  standard: 6.2
+  owned: 8.6,
+  rare: 8.0,
+  vip: 7.4,
+  standard: 6.0
 };
 
 const CAMERA_PRESETS = [
@@ -77,6 +77,10 @@ function precomputePolygons(worldGeo) {
   const polys = [];
   const pushPoly = (rings, isIndia) => {
     const projRings = [];
+    let sumX = 0;
+    let sumY = 0;
+    let sumZ = 0;
+    let count = 0;
     for (let r = 0; r < rings.length; r++) {
       const ring = rings[r];
       if (!ring || ring.length < 3) continue;
@@ -85,13 +89,45 @@ function precomputePolygons(worldGeo) {
         const lng = ring[i][0] * DEG;
         const lat = ring[i][1] * DEG;
         const cl = Math.cos(lat);
-        pts[i * 3] = cl * Math.sin(lng);
-        pts[i * 3 + 1] = Math.sin(lat);
-        pts[i * 3 + 2] = cl * Math.cos(lng);
+        const x = cl * Math.sin(lng);
+        const y = Math.sin(lat);
+        const z = cl * Math.cos(lng);
+        pts[i * 3] = x;
+        pts[i * 3 + 1] = y;
+        pts[i * 3 + 2] = z;
+        sumX += x;
+        sumY += y;
+        sumZ += z;
+        count++;
       }
       projRings.push(pts);
     }
-    if (projRings.length) polys.push({ rings: projRings, isIndia });
+    if (!projRings.length || !count) return;
+
+    // Bounding-sphere normal + safe culling threshold (spherical triangle inequality)
+    const mag = Math.hypot(sumX, sumY, sumZ);
+    let cx = 0;
+    let cy = 0;
+    let cz = 1;
+    let cullThreshold = -2; // -2 disables culling (always check)
+    if (mag > 0.001) {
+      cx = sumX / mag;
+      cy = sumY / mag;
+      cz = sumZ / mag;
+      let minDot = 1;
+      for (let r = 0; r < projRings.length; r++) {
+        const pts = projRings[r];
+        for (let i = 0; i < pts.length; i += 3) {
+          const d = pts[i] * cx + pts[i + 1] * cy + pts[i + 2] * cz;
+          if (d < minDot) minDot = d;
+        }
+      }
+      const maxAng = Math.acos(clamp(minDot, -1, 1));
+      if (maxAng < Math.PI * 0.5 - 0.08) {
+        cullThreshold = -Math.sin(maxAng + 0.05);
+      }
+    }
+    polys.push({ rings: projRings, isIndia, cx, cy, cz, cullThreshold });
   };
 
   for (const f of worldGeo.features) {
@@ -134,49 +170,50 @@ function loadGeoJsonData() {
   return dataCache.promise;
 }
 
-// Tight golden-angle cluster around exact city GPS coords (~2–11 km, zero ocean drift!)
+// Exactly ONE dot per unique location coordinate (no overlapping clusters!)
 function buildPropertyPoints(slots, locations) {
-  const byCity = new Map();
+  const byCoord = new Map();
   for (const p of slots) {
     const key = `${p.city}|${p.country}`;
-    if (!byCity.has(key)) byCity.set(key, []);
-    byCity.get(key).push(p);
-  }
-
-  const points = [];
-  for (const [key, list] of byCity.entries()) {
     const coords = locations[key];
     if (!coords) continue;
     const [baseLat, baseLng] = coords;
-    const cosLat = Math.max(0.28, Math.cos(baseLat * DEG));
-    const n = list.length;
-
-    const sorted = list.slice().sort((a, b) => {
-      const rank = (x) => (x.tier === 'rare' ? 0 : x.tier === 'vip' ? 1 : 2);
-      return rank(a) - rank(b) || a.slot - b.slot;
-    });
-
-    for (let i = 0; i < n; i++) {
-      let lat = baseLat;
-      let lng = baseLng;
-      if (n > 1 && i > 0) {
-        const ringRadiusDeg = 0.022 + Math.sqrt(i) * 0.026;
-        const angle = i * GOLDEN_ANGLE;
-        lat = clamp(baseLat + Math.sin(angle) * ringRadiusDeg, -84, 84);
-        lng = wrapLng(baseLng + (Math.cos(angle) * ringRadiusDeg) / cosLat);
-      }
-      const latR = lat * DEG;
-      const lngR = lng * DEG;
-      const cl = Math.cos(latR);
-      points.push({
-        prop: sorted[i],
-        lat,
-        lng,
-        vx: cl * Math.sin(lngR),
-        vy: Math.sin(latR),
-        vz: cl * Math.cos(lngR)
+    const coordKey = `${baseLat.toFixed(3)},${baseLng.toFixed(3)}`;
+    if (!byCoord.has(coordKey)) {
+      byCoord.set(coordKey, {
+        coordKey,
+        city: p.city,
+        country: p.country,
+        lat: baseLat,
+        lng: baseLng,
+        props: []
       });
     }
+    byCoord.get(coordKey).props.push(p);
+  }
+
+  const rankTier = (x) => (x.tier === 'rare' ? 0 : x.tier === 'vip' ? 1 : 2);
+  const points = [];
+  for (const loc of byCoord.values()) {
+    loc.props.sort((a, b) => rankTier(a) - rankTier(b) || a.slot - b.slot);
+    const latR = loc.lat * DEG;
+    const lngR = loc.lng * DEG;
+    const cl = Math.cos(latR);
+    points.push({
+      coordKey: loc.coordKey,
+      city: loc.city,
+      country: loc.country,
+      lat: loc.lat,
+      lng: loc.lng,
+      vx: cl * Math.sin(lngR),
+      vy: Math.sin(latR),
+      vz: cl * Math.cos(lngR),
+      props: loc.props,
+      // Active slice & lead property updated in updateMarkers()
+      activeProps: loc.props,
+      prop: loc.props[0],
+      hasOwned: false
+    });
   }
   return points;
 }
@@ -186,6 +223,7 @@ class GlobeController {
     this.mountEl = mountEl;
     this.app = options.app;
     this.onSelectProperty = options.onSelectProperty;
+    this.onSelectLocation = options.onSelectLocation;
     this.getOwnedMap = options.getOwnedMap;
     this.formatPrice = options.formatPrice;
     this.initialFilter = options.initialFilter || 'all';
@@ -196,9 +234,12 @@ class GlobeController {
     this.activePreset = 'world';
     this.isFullscreen = false;
     this.isFlying = false;
+    this.isReturning = false;
+    this.returnTimer = 0;
     this.autoRotate = true;
     this.restartAutoAfterFly = false;
     this.lastFrameTime = 0;
+    this.tiltRad = REST_TILT_RAD;
 
     this.hoveredIdx = -1;
     this.allPoints = [];
@@ -206,10 +247,12 @@ class GlobeController {
     this.screenDots = [];
     this.dotSprites = new Map();
     this.polys = [];
+    this.gradCacheKey = '';
+    this.gradCache = null;
 
-    // Start showing India & Asia on tilted axis, gently spinning
-    this.view = { lat: 18, lng: 76, zoom: INITIAL_ZOOM };
-    this.target = { lat: 18, lng: 76, zoom: INITIAL_ZOOM };
+    // Start showing India & Asia tilted to the left, gently spinning
+    this.view = { lat: REST_LAT, lng: 76, zoom: INITIAL_ZOOM };
+    this.target = { lat: REST_LAT, lng: 76, zoom: INITIAL_ZOOM };
     this.size = { w: 800, h: 560, dpr: 1 };
 
     this.frameId = 0;
@@ -335,7 +378,27 @@ class GlobeController {
     }
   }
 
+  _cancelReturn() {
+    if (this.returnTimer) {
+      clearTimeout(this.returnTimer);
+      this.returnTimer = 0;
+    }
+    this.isReturning = false;
+  }
+
+  _scheduleReturn(delayMs = RETURN_DELAY_MS) {
+    this._cancelReturn();
+    this.returnTimer = setTimeout(() => {
+      this.returnTimer = 0;
+      if (this.disposed || this.dragging || this.pointers.size > 0) return;
+      this.isFlying = false;
+      this.isReturning = true;
+      this._startAnimLoop();
+    }, delayMs);
+  }
+
   _stopAutoRotate() {
+    this._cancelReturn();
     this.autoRotate = false;
     this.restartAutoAfterFly = false;
   }
@@ -385,6 +448,7 @@ class GlobeController {
 
     this._onPointerDown = (e) => {
       this.isFlying = false;
+      this._cancelReturn();
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (canvas.setPointerCapture) {
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -431,17 +495,31 @@ class GlobeController {
       if (this.dragging && this.pointerMoved) {
         const dx = e.clientX - this.lastPt.x;
         const dy = e.clientY - this.lastPt.y;
+        const prevX = this.lastPt.x;
+        const prevY = this.lastPt.y;
         this.lastPt.x = e.clientX;
         this.lastPt.y = e.clientY;
-        // Un-rotate drag vector by -23.4° tilt so dragging tracks the tilted globe naturally!
-        const udx = dx * TILT_COS + dy * TILT_SIN;
-        const udy = -dx * TILT_SIN + dy * TILT_COS;
+
+        const tiltCos = Math.cos(this.tiltRad);
+        const tiltSin = Math.sin(this.tiltRad);
+        // Un-rotate drag vector by current axis tilt so dragging tracks the tilted globe naturally!
+        const udx = dx * tiltCos + dy * tiltSin;
+        const udy = -dx * tiltSin + dy * tiltCos;
+
         // Exact 1:1 pixel-locked orthographic surface sensitivity at EVERY zoom level!
         const R = Math.max(80, Math.min(this.size.w, this.size.h) * BASE_SPHERE_FACTOR * this.view.zoom);
         const degPerPx = RAD_TO_DEG / R;
         const cosLat = Math.max(0.30, Math.cos(this.view.lat * DEG));
         this.view.lng = wrapLng(this.view.lng - (udx * degPerPx) / cosLat);
         this.view.lat = clamp(this.view.lat + udy * degPerPx, -82, 82);
+
+        // Physically twist/lean the polar axis itself as the user moves the Earth
+        const rect = canvas.getBoundingClientRect();
+        const rdx = prevX - (rect.left + this.size.w * 0.5);
+        const rdy = prevY - (rect.top + this.size.h * 0.5);
+        const twistRad = (rdx * dy - rdy * dx) / (R * R * 1.15 + rdx * rdx + rdy * rdy);
+        this.tiltRad = clamp(this.tiltRad + twistRad * 1.35 + (dx / Math.max(120, R)) * 0.16, -MAX_TILT_RAD, MAX_TILT_RAD);
+
         this.target.lng = this.view.lng;
         this.target.lat = this.view.lat;
         this._hideTooltip();
@@ -464,17 +542,27 @@ class GlobeController {
       this.dragging = false;
       this.pinchStartDist = 0;
       canvas.style.cursor = this.hoveredIdx >= 0 ? 'pointer' : 'grab';
-      if (wasTap) this._handleTap(e);
+      if (wasTap) {
+        this._handleTap(e);
+      } else {
+        this._scheduleReturn(RETURN_DELAY_MS);
+      }
     };
 
     this._onPointerCancel = (e) => {
       this.pointers.delete(e.pointerId);
-      this.dragging = false;
-      this.pinchStartDist = 0;
+      if (this.pointers.size === 0) {
+        this.dragging = false;
+        this.pinchStartDist = 0;
+        this._scheduleReturn(RETURN_DELAY_MS);
+      }
     };
 
     this._onPointerLeave = () => {
       if (this.pointers.size === 0) {
+        if (this.dragging && this.pointerMoved) {
+          this._scheduleReturn(RETURN_DELAY_MS);
+        }
         this.dragging = false;
         this._setHovered(-1);
         this._hideTooltip();
@@ -491,6 +579,7 @@ class GlobeController {
       this.view.zoom = z;
       this.target.zoom = z;
       this.requestRender();
+      this._scheduleReturn(1400);
     };
 
     canvas.addEventListener('pointerdown', this._onPointerDown);
@@ -515,44 +604,51 @@ class GlobeController {
     return DOT_SIZES_PX.standard;
   }
 
-  // Tight, crisp jewel dot with subtle restrained glow (zero big blurry halo!)
+  // Ultra-crisp, low-glow dot sprite with dark hairline rim for maximum clarity
   _getDotSprite(color, isHover) {
     const key = `${color}_${isHover ? 1 : 0}`;
     if (this.dotSprites.has(key)) return this.dotSprites.get(key);
 
-    const S = 48;
+    const S = 64;
     const c = document.createElement('canvas');
     c.width = S;
     c.height = S;
     const gctx = c.getContext('2d');
     const mid = S * 0.5;
 
-    // Delicate tight micro-glow
-    const dg = gctx.createRadialGradient(mid, mid, mid * 0.25, mid, mid, mid * 0.72);
-    dg.addColorStop(0, `${color}55`);
+    // Soft, restrained tight micro-glow (no big fuzzy halo)
+    const glowR = mid * (isHover ? 0.82 : 0.72);
+    const dg = gctx.createRadialGradient(mid, mid, mid * 0.40, mid, mid, glowR);
+    dg.addColorStop(0, `${color}${isHover ? '38' : '24'}`);
     dg.addColorStop(1, `${color}00`);
     gctx.fillStyle = dg;
     gctx.beginPath();
-    gctx.arc(mid, mid, mid * 0.72, 0, Math.PI * 2);
+    gctx.arc(mid, mid, glowR, 0, Math.PI * 2);
+    gctx.fill();
+
+    // Dark hairline border so the dot stays razor-sharp over gold borders & lines
+    gctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
+    gctx.beginPath();
+    gctx.arc(mid, mid, mid * 0.51, 0, Math.PI * 2);
     gctx.fill();
 
     // Crisp solid jewel disc
     gctx.fillStyle = color;
     gctx.beginPath();
-    gctx.arc(mid, mid, mid * 0.42, 0, Math.PI * 2);
+    gctx.arc(mid, mid, mid * 0.44, 0, Math.PI * 2);
     gctx.fill();
 
-    // Pin-sharp bright center highlight
-    gctx.fillStyle = 'rgba(255,255,255,0.88)';
+    // Subtle sharp inner highlight
+    gctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
     gctx.beginPath();
-    gctx.arc(mid, mid, mid * 0.16, 0, Math.PI * 2);
+    gctx.arc(mid, mid, mid * 0.14, 0, Math.PI * 2);
     gctx.fill();
 
     if (isHover) {
       gctx.strokeStyle = '#ffffff';
       gctx.lineWidth = 2.6;
       gctx.beginPath();
-      gctx.arc(mid, mid, mid * 0.74, 0, Math.PI * 2);
+      gctx.arc(mid, mid, mid * 0.78, 0, Math.PI * 2);
       gctx.stroke();
     }
 
@@ -582,49 +678,32 @@ class GlobeController {
     const cy = h * 0.5;
     const R = Math.min(w, h) * BASE_SPHERE_FACTOR * this.view.zoom;
 
+    // Cache radial gradients per canvas size & sphere radius
+    const gradKey = `${w}|${h}|${R.toFixed(1)}`;
+    if (this.gradCacheKey !== gradKey || !this.gradCache) {
+      const halo = ctx.createRadialGradient(cx, cy, R * 0.94, cx, cy, R * 1.15);
+      halo.addColorStop(0, 'rgba(245, 196, 81, 0.30)');
+      halo.addColorStop(0.45, 'rgba(180, 125, 28, 0.11)');
+      halo.addColorStop(1, 'rgba(1, 2, 5, 0)');
+
+      const sphereGrad = ctx.createRadialGradient(cx - R * 0.34, cy - R * 0.30, R * 0.06, cx, cy, R * 1.05);
+      sphereGrad.addColorStop(0, '#0d1220');
+      sphereGrad.addColorStop(0.50, '#04060c');
+      sphereGrad.addColorStop(1, '#010204');
+
+      const rim = ctx.createRadialGradient(cx, cy, R * 0.85, cx, cy, R);
+      rim.addColorStop(0, 'rgba(245, 196, 81, 0)');
+      rim.addColorStop(1, 'rgba(245, 196, 81, 0.22)');
+
+      this.gradCacheKey = gradKey;
+      this.gradCache = { halo, sphereGrad, rim };
+    }
+
     // Subtle golden outer limb halo
-    const halo = ctx.createRadialGradient(cx, cy, R * 0.94, cx, cy, R * 1.15);
-    halo.addColorStop(0, 'rgba(245, 196, 81, 0.30)');
-    halo.addColorStop(0.45, 'rgba(180, 125, 28, 0.11)');
-    halo.addColorStop(1, 'rgba(1, 2, 5, 0)');
-    ctx.fillStyle = halo;
+    ctx.fillStyle = this.gradCache.halo;
     ctx.beginPath();
     ctx.arc(cx, cy, R * 1.15, 0, Math.PI * 2);
     ctx.fill();
-
-    // Delicate tilted 23.4° polar axis rod visible when zoomed out (luxury desk-globe touch)
-    if (this.view.zoom < 1.9) {
-      const axisAlpha = clamp((1.9 - this.view.zoom) / 0.78, 0, 1) * 0.32;
-      const axisLen = R * 1.11;
-      const axX = axisLen * TILT_SIN;
-      const axY = -axisLen * TILT_COS;
-      ctx.save();
-      ctx.strokeStyle = `rgba(245, 196, 81, ${axisAlpha})`;
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(cx + axX, cy + axY);
-      ctx.lineTo(cx - axX, cy - axY);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Matte obsidian black 3D sphere body
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.clip();
-
-    const sphereGrad = ctx.createRadialGradient(cx - R * 0.34, cy - R * 0.30, R * 0.06, cx, cy, R * 1.05);
-    sphereGrad.addColorStop(0, '#0d1220');
-    sphereGrad.addColorStop(0.50, '#04060c');
-    sphereGrad.addColorStop(1, '#010204');
-    ctx.fillStyle = sphereGrad;
-    ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-
-    // Apply real 23.4° axial tilt to graticule and country boundaries
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(EARTH_TILT_RAD);
 
     const lat0 = this.view.lat * DEG;
     const lng0 = this.view.lng * DEG;
@@ -632,6 +711,70 @@ class GlobeController {
     const cosLat0 = Math.cos(lat0);
     const sinLng0 = Math.sin(lng0);
     const cosLng0 = Math.cos(lng0);
+    const tiltCos = Math.cos(this.tiltRad);
+    const tiltSin = Math.sin(this.tiltRad);
+
+    // Real 3D polar axis endpoints (North = +Y, South = -Y) projected with current lat & tilt
+    const axisAlpha = this.view.zoom < 2.6
+      ? clamp((2.6 - this.view.zoom) / 0.9, 0, 1) * 0.42
+      : 0;
+    const drawAxisPole = (sign, frontPass) => {
+      if (axisAlpha <= 0.01) return;
+      const poleZ = sign * sinLat0;
+      const isFront = poleZ > 0;
+      if (isFront !== frontPass) return;
+
+      const pyUnit = -sign * cosLat0;
+      const rStart = R * 1.0;
+      const rEnd = R * 1.16;
+      const x0 = cx - (pyUnit * rStart) * tiltSin;
+      const y0 = cy + (pyUnit * rStart) * tiltCos;
+      const x1 = cx - (pyUnit * rEnd) * tiltSin;
+      const y1 = cy + (pyUnit * rEnd) * tiltCos;
+
+      ctx.save();
+      ctx.strokeStyle = isFront
+        ? `rgba(245, 196, 81, ${Math.min(0.72, axisAlpha * 1.45)})`
+        : `rgba(245, 196, 81, ${axisAlpha * 0.85})`;
+      ctx.lineWidth = isFront ? 1.5 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+
+      // Surface pole anchor dot when facing camera
+      if (isFront) {
+        ctx.fillStyle = `rgba(245, 196, 81, ${Math.min(0.85, axisAlpha * 1.6)})`;
+        ctx.beginPath();
+        ctx.arc(x0, y0, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Finial tip dot (North slightly larger than South)
+      ctx.fillStyle = `rgba(245, 196, 81, ${Math.min(0.9, axisAlpha * (sign > 0 ? 1.8 : 1.25))})`;
+      ctx.beginPath();
+      ctx.arc(x1, y1, sign > 0 ? 2.6 : 2.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    // Draw far-side polar axis segment behind the Earth sphere
+    drawAxisPole(1, false);
+    drawAxisPole(-1, false);
+
+    // Matte obsidian black 3D sphere body
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.fillStyle = this.gradCache.sphereGrad;
+    ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+
+    // Apply live axial tilt (defaults to -23.4° LEFT) to graticule & country borders
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(this.tiltRad);
 
     // Subtle golden latitude/longitude graticule
     ctx.strokeStyle = 'rgba(212, 162, 76, 0.075)';
@@ -681,12 +824,24 @@ class GlobeController {
 
     // Crisp HiDPI vector country polygons (matte black + razor-sharp golden borders)
     const borderW = clamp(0.75 + Math.log2(this.view.zoom + 1) * 0.14, 0.75, 1.38);
+    const minSegSq = this.view.zoom < 4.5 ? 0.85 : 0;
     for (let pi = 0; pi < this.polys.length; pi++) {
       const poly = this.polys[pi];
+      // Fast O(1) back-face polygon skip
+      if (poly.cullThreshold > -1.5) {
+        const crz1 = poly.cx * sinLng0 + poly.cz * cosLng0;
+        const czz = sinLat0 * poly.cy + cosLat0 * crz1;
+        if (czz < poly.cullThreshold) continue;
+      }
+
       ctx.beginPath();
+      let hasDraw = false;
       for (let ri = 0; ri < poly.rings.length; ri++) {
         const pts = poly.rings[ri];
+        const lastIdx = pts.length - 3;
         let drawing = false;
+        let lastX = 0;
+        let lastY = 0;
         for (let i = 0; i < pts.length; i += 3) {
           const vx = pts[i];
           const vy = pts[i + 1];
@@ -697,13 +852,27 @@ class GlobeController {
           if (zz > -0.025) {
             const sx = rx * R;
             const sy = -(cosLat0 * vy - sinLat0 * rz1) * R;
-            if (!drawing) { ctx.moveTo(sx, sy); drawing = true; }
-            else ctx.lineTo(sx, sy);
+            if (!drawing) {
+              ctx.moveTo(sx, sy);
+              drawing = true;
+              hasDraw = true;
+              lastX = sx;
+              lastY = sy;
+            } else {
+              const dx = sx - lastX;
+              const dy = sy - lastY;
+              if (minSegSq === 0 || i === lastIdx || dx * dx + dy * dy >= minSegSq) {
+                ctx.lineTo(sx, sy);
+                lastX = sx;
+                lastY = sy;
+              }
+            }
           } else {
             drawing = false;
           }
         }
       }
+      if (!hasDraw) continue;
       ctx.fillStyle = poly.isIndia ? 'rgba(34, 27, 15, 0.96)' : '#0c0f16';
       ctx.fill('evenodd');
       ctx.strokeStyle = poly.isIndia ? 'rgba(245, 196, 81, 0.96)' : 'rgba(245, 196, 81, 0.74)';
@@ -713,16 +882,17 @@ class GlobeController {
     ctx.restore();
 
     // Subtle specular rim on the obsidian sphere edge
-    const rim = ctx.createRadialGradient(cx, cy, R * 0.85, cx, cy, R);
-    rim.addColorStop(0, 'rgba(245, 196, 81, 0)');
-    rim.addColorStop(1, 'rgba(245, 196, 81, 0.22)');
-    ctx.fillStyle = rim;
+    ctx.fillStyle = this.gradCache.rim;
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Small, crisp constant screen-space dots rotated cleanly with Earth's 23.4° axial tilt
+    // Draw near-side polar axis pin in front of the sphere so it physically moves with the Earth
+    drawAxisPole(1, true);
+    drawAxisPole(-1, true);
+
+    // Small, crisp constant screen-space dots rotated cleanly with the live axial tilt
     const ownedMap = (this.getOwnedMap && this.getOwnedMap()) || {};
     this.screenDots = [];
     for (let i = 0; i < this.visiblePoints.length; i++) {
@@ -734,17 +904,17 @@ class GlobeController {
 
       const dx0 = rx * R;
       const dy0 = -(cosLat0 * pt.vy - sinLat0 * rz1) * R;
-      const sx = cx + dx0 * TILT_COS - dy0 * TILT_SIN;
-      const sy = cy + dx0 * TILT_SIN + dy0 * TILT_COS;
+      const sx = cx + dx0 * tiltCos - dy0 * tiltSin;
+      const sy = cy + dx0 * tiltSin + dy0 * tiltCos;
       if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
 
       const prop = pt.prop;
-      const isOwned = Boolean(ownedMap[prop.id]);
+      const isOwned = Boolean(pt.hasOwned);
       const color = this._getPinColorHex(prop, isOwned);
       const isHover = i === this.hoveredIdx;
       // FIXED CSS pixel size — NEVER increases or decreases when zooming!
-      const sizePx = this._getPinBaseSizePx(prop, isOwned) + (isHover ? 4 : 0);
-      const drawSize = sizePx * 1.65;
+      const sizePx = this._getPinBaseSizePx(prop, isOwned) + (isHover ? 3.2 : 0);
+      const drawSize = sizePx * 1.48;
       const sprite = this._getDotSprite(color, isHover);
 
       const limbAlpha = clamp((zz - 0.05) / 0.18, 0, 1);
@@ -759,36 +929,60 @@ class GlobeController {
     if (!this.allPoints.length) return;
     const ownedMap = (this.getOwnedMap && this.getOwnedMap()) || {};
 
-    let countRare = 0;
-    let countVip = 0;
-    let countOwned = 0;
+    let totalProps = 0;
+    let totalRare = 0;
+    let totalVip = 0;
+    let totalOwned = 0;
+
+    const visible = [];
+    for (let i = 0; i < this.allPoints.length; i++) {
+      const loc = this.allPoints[i];
+      const matched = [];
+      for (let j = 0; j < loc.props.length; j++) {
+        const p = loc.props[j];
+        const isOwned = Boolean(ownedMap[p.id]);
+        totalProps++;
+        if (isOwned) totalOwned++;
+        if (p.tier === 'rare') totalRare++;
+        if (p.tier === 'vip') totalVip++;
+
+        if (this.filter === 'rare' && p.tier !== 'rare') continue;
+        if (this.filter === 'vip' && p.tier !== 'vip') continue;
+        if (this.filter === 'owned' && !isOwned) continue;
+        matched.push(p);
+      }
+      if (!matched.length) continue;
+
+      // Sort: Owned first, then Rare, then VIP, then Standard, then slot
+      matched.sort((a, b) => {
+        const rank = (p) => (ownedMap[p.id] ? 0 : p.tier === 'rare' ? 1 : p.tier === 'vip' ? 2 : 3);
+        return rank(a) - rank(b) || a.slot - b.slot;
+      });
+      loc.activeProps = matched;
+      loc.prop = matched[0];
+      loc.hasOwned = Boolean(ownedMap[matched[0].id]);
+      visible.push(loc);
+    }
 
     // Draw order: Standard first, then VIP, then Rare, then Owned on top (never hidden!)
-    const filtered = this.allPoints.filter((pt) => {
-      const isOwned = Boolean(ownedMap[pt.prop.id]);
-      if (isOwned) countOwned++;
-      if (pt.prop.tier === 'rare') countRare++;
-      if (pt.prop.tier === 'vip') countVip++;
-
-      if (this.filter === 'rare') return pt.prop.tier === 'rare';
-      if (this.filter === 'vip') return pt.prop.tier === 'vip';
-      if (this.filter === 'owned') return isOwned;
-      return true;
-    }).sort((a, b) => {
-      const rank = (pt) => {
-        if (ownedMap[pt.prop.id]) return 3;
-        if (pt.prop.tier === 'rare') return 2;
-        if (pt.prop.tier === 'vip') return 1;
+    visible.sort((a, b) => {
+      const rank = (loc) => {
+        if (loc.hasOwned) return 3;
+        if (loc.prop.tier === 'rare') return 2;
+        if (loc.prop.tier === 'vip') return 1;
         return 0;
       };
       return rank(a) - rank(b);
     });
 
-    this.visiblePoints = filtered;
+    this.visiblePoints = visible;
     if (this.countEl) {
-      this.countEl.textContent = this.filter === 'all'
-        ? `${filtered.length} properties · ${countRare} Rare · ${countVip} VIP · ${countOwned} owned`
-        : `${filtered.length} ${this.filter} shown`;
+      if (this.filter === 'all') {
+        this.countEl.textContent = `${visible.length} cities · ${totalProps} properties · ${totalOwned} owned`;
+      } else {
+        const matchedCount = visible.reduce((sum, loc) => sum + loc.activeProps.length, 0);
+        this.countEl.textContent = `${visible.length} cities · ${matchedCount} ${this.filter}`;
+      }
     }
     this.requestRender();
   }
@@ -818,9 +1012,9 @@ class GlobeController {
       const distSq = dx * dx + dy * dy;
       if (distSq > threshSq) continue;
 
-      const prop = this.visiblePoints[d.idx].prop;
-      const isOwned = Boolean(ownedMap[prop.id]);
-      const bonus = isOwned ? -3.0 : prop.tier === 'rare' ? -2.2 : prop.tier === 'vip' ? -1.4 : 0;
+      const pt = this.visiblePoints[d.idx];
+      const isOwned = Boolean(pt.hasOwned);
+      const bonus = isOwned ? -3.0 : pt.prop.tier === 'rare' ? -2.2 : pt.prop.tier === 'vip' ? -1.4 : 0;
       const score = distSq + bonus * 4.0;
       if (score < bestScore) {
         bestScore = score;
@@ -839,7 +1033,7 @@ class GlobeController {
     this._setHovered(idx);
     if (idx >= 0) {
       if (this.canvas) this.canvas.style.cursor = 'pointer';
-      this._showTooltip(this.visiblePoints[idx].prop, e.clientX, e.clientY);
+      this._showTooltip(this.visiblePoints[idx], e.clientX, e.clientY);
     } else {
       if (this.canvas) this.canvas.style.cursor = 'grab';
       this._hideTooltip();
@@ -850,36 +1044,71 @@ class GlobeController {
     const isTouch = e.pointerType === 'touch';
     const idx = this._pickMarker(e.clientX, e.clientY, isTouch);
     if (idx >= 0 && this.visiblePoints[idx]) {
-      const prop = this.visiblePoints[idx].prop;
+      const loc = this.visiblePoints[idx];
+      const list = loc.activeProps || [loc.prop];
       this._setHovered(idx);
       this._hideTooltip();
-      if (typeof this.onSelectProperty === 'function') {
-        this.onSelectProperty(prop.id);
+      if (list.length > 1 && typeof this.onSelectLocation === 'function') {
+        this.onSelectLocation({ city: loc.city, country: loc.country, props: list });
+      } else if (typeof this.onSelectProperty === 'function' && list[0]) {
+        this.onSelectProperty(list[0].id);
       }
     }
   }
 
-  _showTooltip(prop, clientX, clientY) {
+  _showTooltip(loc, clientX, clientY) {
     if (!this.tooltipEl || !this.stageEl) return;
     const ownedMap = (this.getOwnedMap && this.getOwnedMap()) || {};
-    const isOwned = Boolean(ownedMap[prop.id]);
-    const color = this._getPinColorHex(prop, isOwned);
-    const tierText = isOwned ? 'Owned' : prop.tier === 'rare' ? 'Rare' : prop.tier === 'vip' ? 'VIP' : 'Standard';
-    const priceText = this.formatPrice ? this.formatPrice(prop) : '';
+    const list = loc.activeProps || [loc.prop];
+    const lead = loc.prop;
+    const isOwned = Boolean(loc.hasOwned);
+    const color = this._getPinColorHex(lead, isOwned);
 
-    this.tooltipEl.innerHTML = `
-      <div class="re-globe-tt-head">
-        <span class="re-globe-dot" style="background:${color};"></span>
-        <strong>${escapeHtml(prop.name)}</strong>
-      </div>
-      <div class="re-globe-tt-meta tabular">
-        <span>${escapeHtml(prop.city)}, ${escapeHtml(prop.country)}</span>
-        <span>·</span>
-        <span style="color:${color};font-weight:700;">${tierText}</span>
-        ${priceText ? `<span>·</span><span>${escapeHtml(priceText)}</span>` : ''}
-      </div>
-      <div class="re-globe-tt-hint">Tap to open full card</div>
-    `;
+    if (list.length > 1) {
+      let cRare = 0;
+      let cVip = 0;
+      let cOwned = 0;
+      for (let i = 0; i < list.length; i++) {
+        if (ownedMap[list[i].id]) cOwned++;
+        if (list[i].tier === 'rare') cRare++;
+        else if (list[i].tier === 'vip') cVip++;
+      }
+      const parts = [];
+      if (cRare) parts.push(`${cRare} Rare`);
+      if (cVip) parts.push(`${cVip} VIP`);
+      if (cOwned) parts.push(`${cOwned} Owned`);
+      const summary = parts.length ? parts.join(' · ') : `${list.length} properties`;
+
+      this.tooltipEl.innerHTML = `
+        <div class="re-globe-tt-head">
+          <span class="re-globe-dot" style="background:${color};"></span>
+          <strong>${escapeHtml(loc.city)}, ${escapeHtml(loc.country)}</strong>
+        </div>
+        <div class="re-globe-tt-meta tabular">
+          <span>${list.length} properties</span>
+          <span>·</span>
+          <span style="color:${color};font-weight:700;">${escapeHtml(summary)}</span>
+        </div>
+        <div class="re-globe-tt-hint">Tap to browse properties</div>
+      `;
+    } else {
+      const tierText = isOwned ? 'Owned' : lead.tier === 'rare' ? 'Rare' : lead.tier === 'vip' ? 'VIP' : 'Standard';
+      const priceText = this.formatPrice ? this.formatPrice(lead) : '';
+
+      this.tooltipEl.innerHTML = `
+        <div class="re-globe-tt-head">
+          <span class="re-globe-dot" style="background:${color};"></span>
+          <strong>${escapeHtml(lead.name)}</strong>
+        </div>
+        <div class="re-globe-tt-meta tabular">
+          <span>${escapeHtml(loc.city)}, ${escapeHtml(loc.country)}</span>
+          <span>·</span>
+          <span style="color:${color};font-weight:700;">${tierText}</span>
+          ${priceText ? `<span>·</span><span>${escapeHtml(priceText)}</span>` : ''}
+        </div>
+        <div class="re-globe-tt-hint">Tap to open full card</div>
+      `;
+    }
 
     const rect = this.stageEl.getBoundingClientRect();
     let left = clientX - rect.left + 14;
@@ -898,6 +1127,7 @@ class GlobeController {
   }
 
   _flyToPreset(presetId, instant = false, restartAuto = false) {
+    this._cancelReturn();
     const preset = CAMERA_PRESETS.find((p) => p.id === presetId) || CAMERA_PRESETS[0];
     this.activePreset = preset.id;
     this.mountEl.querySelectorAll('[data-globe-preset]').forEach((b) => {
@@ -907,6 +1137,7 @@ class GlobeController {
     this.target = { lat: preset.lat, lng: preset.lng, zoom: preset.zoom };
     if (instant) {
       this.view = { lat: preset.lat, lng: preset.lng, zoom: preset.zoom };
+      this.tiltRad = REST_TILT_RAD;
       this.isFlying = false;
       if (restartAuto) this.autoRotate = true;
     } else {
@@ -1038,25 +1269,45 @@ class GlobeController {
         while (dLng < -180) dLng += 360;
         const dLat = this.target.lat - this.view.lat;
         const dZoom = this.target.zoom - this.view.zoom;
+        const dTilt = REST_TILT_RAD - this.tiltRad;
         this.view.lng = wrapLng(this.view.lng + dLng * 0.18);
         this.view.lat += dLat * 0.18;
         this.view.zoom += dZoom * 0.18;
-        if (Math.abs(dLng) < 0.12 && Math.abs(dLat) < 0.12 && Math.abs(dZoom) < 0.01) {
+        this.tiltRad += dTilt * 0.18;
+        if (Math.abs(dLng) < 0.12 && Math.abs(dLat) < 0.12 && Math.abs(dZoom) < 0.01 && Math.abs(dTilt) < 0.002) {
           this.view = { ...this.target };
+          this.tiltRad = REST_TILT_RAD;
           this.isFlying = false;
           if (this.restartAutoAfterFly) {
             this.autoRotate = true;
             this.restartAutoAfterFly = false;
           }
         }
+      } else if (this.isReturning && !this.dragging) {
+        // Smoothly glide axis & latitude back to left-tilted resting pose, then resume rotation
+        const ease = Math.min(1, dt * 6.5);
+        const dTilt = REST_TILT_RAD - this.tiltRad;
+        const dLat = REST_LAT - this.view.lat;
+        this.tiltRad += dTilt * ease;
+        this.view.lat += dLat * ease;
+        this.target.lat = this.view.lat;
+        if (Math.abs(dTilt) < 0.0025 && Math.abs(dLat) < 0.15) {
+          this.tiltRad = REST_TILT_RAD;
+          this.view.lat = REST_LAT;
+          this.target.lat = REST_LAT;
+          this.isReturning = false;
+          this.autoRotate = true;
+        }
       } else if (this.autoRotate && !this.dragging) {
-        // Gentle real-Earth eastward spin until user moves/zooms the globe
+        // Gentle real-Earth eastward spin on left-tilted axis
         this.view.lng = wrapLng(this.view.lng - AUTO_ROTATE_DPS * dt);
         this.target.lng = this.view.lng;
       }
 
-      this._render();
-      if (this.isFlying || this.autoRotate) {
+      if (!document.hidden) {
+        this._render();
+      }
+      if (this.isFlying || this.isReturning || this.autoRotate) {
         this.requestRender();
       }
     });
@@ -1064,6 +1315,7 @@ class GlobeController {
 
   dispose() {
     this.disposed = true;
+    this._cancelReturn();
     if (this.frameId) {
       cancelAnimationFrame(this.frameId);
       this.frameId = 0;
@@ -1101,6 +1353,8 @@ class GlobeController {
       this.ctx = null;
     }
     this.dotSprites.clear();
+    this.gradCache = null;
+    this.gradCacheKey = '';
   }
 }
 

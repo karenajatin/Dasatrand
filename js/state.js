@@ -41,6 +41,8 @@
       factory: null,
       realEstate: null,
       loans: [],
+      lending: { notes: [], totalInterestEarned: 0 },
+      stocks: null,
       history: [{ t: now, cash: 0, lifetime: 0, taskIncome: 0 }],
       ledger: [],
 
@@ -174,6 +176,17 @@
 
     if (Array.isArray(raw.loans)) {
       s.loans = raw.loans;
+    }
+
+    if (raw.lending && typeof raw.lending === 'object') {
+      s.lending = {
+        notes: Array.isArray(raw.lending.notes) ? raw.lending.notes : [],
+        totalInterestEarned: sanitizeNumber(raw.lending.totalInterestEarned, 0, 0)
+      };
+    }
+
+    if (raw.stocks && typeof raw.stocks === 'object') {
+      s.stocks = raw.stocks;
     }
 
     if (Number.isFinite(Number(raw.lastActiveAt)) && Number(raw.lastActiveAt) > 0) {

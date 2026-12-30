@@ -14,12 +14,13 @@
     tasks: { title: 'Task Center', subtitle: '4 mini-games' },
     upgrades: { title: 'Upgrades', subtitle: '2× per level' },
     business: { title: 'Business', subtitle: 'Cloth & Shoe' },
+    stocks: { title: 'Stock Market', subtitle: '21 live companies · $2 to $10M' },
     realestate: { title: 'Real Estate', subtitle: '1,000 properties · 300 India · 700 Global' },
     stats: { title: 'Statistics', subtitle: 'Stats & ledger' },
     settings: { title: 'Settings', subtitle: 'Save & options' }
   };
 
-  const VIEW_ORDER = ['dashboard', 'tasks', 'business', 'realestate', 'stats', 'settings'];
+  const VIEW_ORDER = ['dashboard', 'tasks', 'business', 'stocks', 'realestate', 'stats', 'settings'];
   const ROUTE_STORAGE_KEY = 'dt_last_route';
 
   function saveLastRoute(view, business) {
@@ -233,6 +234,14 @@
       if (navFinance) {
         navFinance.addEventListener('click', () => {
           closeDrawer();
+          this.showFinanceModal();
+        });
+      }
+
+      const navLoan = document.getElementById('nav-loan-btn');
+      if (navLoan) {
+        navLoan.addEventListener('click', () => {
+          closeDrawer();
           this.showLoanModal();
         });
       }
@@ -271,7 +280,7 @@
         const tag = e.target && e.target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
         const idx = Number(e.key) - 1;
-        if (e.key >= '1' && e.key <= '6' && VIEW_ORDER[idx]) {
+        if (e.key >= '1' && e.key <= '7' && VIEW_ORDER[idx]) {
           this.navigate(VIEW_ORDER[idx]);
         }
       });
@@ -315,6 +324,8 @@
       if (global.DTFactory && global.DTFactory.tick(this, elapsedSec)) changed = true;
       if (global.DTShoe && global.DTShoe.tick(this, elapsedSec)) changed = true;
       if (global.DTRealEstate && global.DTRealEstate.tick(this, elapsedSec)) changed = true;
+      if (global.DTLoans && typeof global.DTLoans.tickLending === 'function' && global.DTLoans.tickLending(this, elapsedSec)) changed = true;
+      if (global.DTStocks && typeof global.DTStocks.tick === 'function') global.DTStocks.tick(this, now);
       if (this.checkLoans()) changed = true;
       S.saveState(this.state);
       return changed;
@@ -399,6 +410,7 @@
       else if (this.activeView === 'tasks') global.DTTasks.render(this);
       else if (this.activeView === 'upgrades') global.DTUpgrades.render(this);
       else if (this.activeView === 'business') this.renderBusinessView();
+      else if (this.activeView === 'stocks' && global.DTStocks) global.DTStocks.render(this);
       else if (this.activeView === 'realestate' && global.DTRealEstate) global.DTRealEstate.render(this);
       else if (this.activeView === 'stats') global.DTStats.render(this);
       else if (this.activeView === 'settings') global.DTSettings.render(this);
@@ -542,6 +554,12 @@
     showLoanModal(initialTab) {
       if (global.DTLoans && typeof global.DTLoans.showLoanModal === 'function') {
         global.DTLoans.showLoanModal(this, initialTab);
+      }
+    },
+
+    showFinanceModal() {
+      if (global.DTLoans && typeof global.DTLoans.showFinanceModal === 'function') {
+        global.DTLoans.showFinanceModal(this);
       }
     },
 
@@ -728,16 +746,31 @@
         if (global.DTRealEstate) {
           if (global.DTRealEstate.tick(this, stepSec)) changed = true;
         }
+        if (global.DTLoans && typeof global.DTLoans.tickLending === 'function') {
+          if (global.DTLoans.tickLending(this, stepSec)) changed = true;
+        }
+        let stocksTicked = false;
+        if (global.DTStocks && typeof global.DTStocks.tick === 'function') {
+          stocksTicked = global.DTStocks.tick(this, now);
+        }
         if (this.checkLoans()) changed = true;
         const hasTraining = this.state.factory && Array.isArray(this.state.factory.tailors) && this.state.factory.tailors.some((t) => t.training);
+        const modalRoot = document.getElementById('modal-root');
+        const hasModalOpen = Boolean(modalRoot && modalRoot.children.length > 0);
         if (changed) {
           this.checkMilestones(false);
           this.updateHud();
           const activeEl = document.activeElement;
-          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && (activeEl.closest('#view-business') || activeEl.closest('#view-realestate'));
+          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && (activeEl.closest('#view-business') || activeEl.closest('#view-realestate') || activeEl.closest('#view-stocks'));
           if (((this.activeView === 'business' || this.activeView === 'realestate') && !interactingWithInput) || this.activeView === 'dashboard') {
             this.renderActiveView();
+          } else if (this.activeView === 'stocks' && !interactingWithInput && !hasModalOpen) {
+            this.renderActiveView();
           }
+        } else if (stocksTicked && this.activeView === 'stocks' && !hasModalOpen) {
+          const activeEl = document.activeElement;
+          const interactingWithInput = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && activeEl.closest('#view-stocks');
+          if (!interactingWithInput) this.renderActiveView();
         } else if ((hasTraining || shoeLive) && this.activeView === 'business') {
           const activeEl = document.activeElement;
           const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && activeEl.closest('#view-business');
