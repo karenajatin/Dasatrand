@@ -97,6 +97,10 @@
           </div>
         </div>
 
+        <div class="card" id="cloud-save-card">
+          ${buildCloudCardHtml()}
+        </div>
+
         <div class="card" style="border-color:rgba(244,63,94,0.28);">
           <div class="card-header">
             <h3 class="card-title" style="color:var(--red-400);">${U.icon('trash')} Reset</h3>
@@ -192,6 +196,144 @@
         }
       });
     });
+    // Bind Cloud Save actions
+    bindCloudActions(app);
+    subscribeCloudOnce(app);
+  }
+
+  let cloudUnsub = null;
+  function getCloudStatus() {
+    if (global.DTFirebase && typeof global.DTFirebase.getStatus === 'function') {
+      return global.DTFirebase.getStatus();
+    }
+    return { authReady: false, signedIn: false, user: null, lastSyncedAt: null, busy: false, error: '' };
+  }
+
+  function buildCloudCardHtml() {
+    const cs = getCloudStatus();
+    if (!cs.signedIn) {
+      return `
+        <div class="card-header">
+          <h3 class="card-title">${U.icon('shield')} Cloud Save</h3>
+          <span class="tag tag-muted">${cs.authReady ? 'Not signed in' : 'Connecting...'}</span>
+        </div>
+        <div class="stack-md">
+          <p class="text-secondary" style="font-size:13px;">Sign in with Google to back up and sync your empire across devices.</p>
+          ${cs.error ? `<div style="font-size:12px;color:var(--red-400);">${U.escapeHtml(cs.error)}</div>` : ''}
+          <div>
+            <button type="button" class="btn btn-primary" id="btn-cloud-signin" ${cs.busy ? 'disabled' : ''}>
+              ${cs.busy ? 'Signing in...' : 'Sign in with Google'}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    const syncLabel = cs.lastSyncedAt ? `Synced ${U.formatRelativeTime(cs.lastSyncedAt)}` : 'Not synced yet';
+    return `
+      <div class="card-header">
+        <h3 class="card-title">${U.icon('shield')} Cloud Save</h3>
+        <span class="tag tag-green">${U.escapeHtml(syncLabel)}</span>
+      </div>
+      <div class="stack-md">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:10px 12px;">
+          <div>
+            <div style="font-weight:700;font-size:14px;">${U.escapeHtml(cs.user.displayName)}</div>
+            <div class="text-secondary" style="font-size:12px;">${U.escapeHtml(cs.user.email)}</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-cloud-signout" ${cs.busy ? 'disabled' : ''}>Sign Out</button>
+        </div>
+        ${cs.error ? `<div style="font-size:12px;color:var(--red-400);">${U.escapeHtml(cs.error)}</div>` : ''}
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="btn-cloud-save" ${cs.busy ? 'disabled' : ''}>
+            ${U.icon('upload')} ${cs.busy ? 'Working...' : 'Save to Cloud'}
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-cloud-load" ${cs.busy ? 'disabled' : ''}>
+            ${U.icon('download')} Load from Cloud
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function refreshCloudCard(app) {
+    const card = document.getElementById('cloud-save-card');
+    if (!card) return;
+    card.innerHTML = buildCloudCardHtml();
+    bindCloudActions(app);
+  }
+
+  function subscribeCloudOnce(app) {
+    if (cloudUnsub || !global.DTFirebase || typeof global.DTFirebase.subscribe !== 'function') return;
+    cloudUnsub = global.DTFirebase.subscribe(() => {
+      if (app.activeView === 'settings') refreshCloudCard(app);
+    });
+  }
+
+  function bindCloudActions(app) {
+    const fb = global.DTFirebase;
+    if (!fb) return;
+
+    const signInBtn = document.getElementById('btn-cloud-signin');
+    if (signInBtn) {
+      signInBtn.addEventListener('click', async () => {
+        try {
+          await fb.signInWithGoogle();
+          U.playSound('success');
+        } catch (err) {
+          U.playSound('error');
+          U.showToast('Sign-In Failed', err && err.message ? err.message : 'Could not sign in.', 'error');
+        }
+      });
+    }
+
+    const signOutBtn = document.getElementById('btn-cloud-signout');
+    if (signOutBtn) {
+      signOutBtn.addEventListener('click', async () => {
+        await fb.signOutGoogle();
+        U.playSound('click');
+      });
+    }
+
+    const saveBtn = document.getElementById('btn-cloud-save');
+    if (saveBtn) {
+      saveBtn.addEventListener('click', async () => {
+        try {
+          await fb.saveToCloud(app.state);
+          U.playSound('success');
+          U.showToast('Cloud Saved', 'Your empire is backed up safely.', 'success');
+        } catch (err) {
+          U.playSound('error');
+          U.showToast('Cloud Save Failed', err && err.message ? err.message : 'Could not save to cloud.', 'error');
+        }
+      });
+    }
+
+    const loadBtn = document.getElementById('btn-cloud-load');
+    if (loadBtn) {
+      loadBtn.addEventListener('click', async () => {
+        try {
+          const loaded = await fb.loadFromCloud();
+          if (!loaded) {
+            U.showToast('No Cloud Save', 'Save your progress to the cloud first.', 'info');
+            return;
+          }
+          U.showConfirmModal({
+            title: 'Load Cloud Save?',
+            message: `Replace local progress with cloud save (Cash: ${U.formatMoney(loaded.cash)}, Lifetime: ${U.formatMoney(loaded.lifetimeEarnings)}, Day ${loaded.gameDay})?`,
+            confirmText: 'Load & Replace',
+            onConfirm: () => {
+              app.replaceState(loaded.state);
+              U.playSound('success');
+              U.showToast('Cloud Loaded', 'Progress restored from cloud.', 'success');
+            }
+          });
+        } catch (err) {
+          U.playSound('error');
+          U.showToast('Cloud Load Failed', err && err.message ? err.message : 'Could not load cloud save.', 'error');
+        }
+      });
+    }
   }
 
   global.DTSettings = { render };

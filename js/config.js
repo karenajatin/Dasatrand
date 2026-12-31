@@ -86,6 +86,7 @@
   ];
 
   function roundMoney(value) {
+    if (global.DTMath && global.DTMath.core) return global.DTMath.core.roundMoney(value);
     const num = Number(value);
     if (!Number.isFinite(num)) return 0;
     return Math.round(num);
@@ -95,7 +96,10 @@
     const def = TASK_DEPARTMENTS[taskId];
     if (!def) return 0;
     const lv = Math.max(0, Math.min(def.maxLevel, Math.floor(Number(level) || 0)));
-    return roundMoney(def.baseReward * Math.pow(def.rewardGrowth, lv));
+    const mult = (global.DTMath && global.DTMath.core)
+      ? global.DTMath.core.powCached(def.rewardGrowth, lv)
+      : Math.pow(def.rewardGrowth, lv);
+    return roundMoney(def.baseReward * mult);
   }
 
   function getTaskUpgradeCost(taskId, currentLevel) {
@@ -108,6 +112,9 @@
 
   // Automatic player level progression: Lv 1 at $100, Lv 2 at $200, Lv 3 at $400 (x2 each level)
   function getPlayerLevelInfo(lifetimeEarnings) {
+    if (global.DTMath && global.DTMath.core) {
+      return global.DTMath.core.getPlayerLevelInfo(lifetimeEarnings);
+    }
     const earned = Math.max(0, Number(lifetimeEarnings) || 0);
     let level = 0;
     if (earned >= 100) {

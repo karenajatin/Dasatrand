@@ -442,6 +442,9 @@
   }
 
   function getSkillTrainSec(currentLv) {
+    if (global.DTMath && global.DTMath.production) {
+      return global.DTMath.production.skillTrainSec(6, currentLv);
+    }
     // Doubles every level: 6s, 12s, 24s, 48s, 96s, ...
     return 6 * Math.pow(2, Math.max(0, (currentLv || 1) - 1));
   }
@@ -468,6 +471,7 @@
 
   function getRates(f) {
     const space = getSpaceDef(f);
+    const spaceCap = getTotalSpaceCapacity(f);
     const totalMachines = getTotalMachines(f);
     const allTypes = hasAllMachineTypes(f);
     const mat = MATERIALS[f.activeMaterial] || MATERIALS.basic;
@@ -489,27 +493,37 @@
       if (i < poweredLimit) poweredSlotIds.add(s.id);
     }
 
-    // Count actively staffed (assigned, powered, wired & NOT training) slots per stage (O(N))
+    // Single pass over employees: build lookup map, idle count, and daily salary together
     const empById = new Map();
-    f.employees.forEach((e) => empById.set(e.id, e));
+    let idleEmployees = 0;
+    let dailySalary = 0;
+    for (let i = 0; i < f.employees.length; i++) {
+      const e = f.employees[i];
+      empById.set(e.id, e);
+      dailySalary += getEmployeeSalary(e);
+      if (!e.training && !e.assignedMachineId) idleEmployees++;
+    }
+
+    // Count actively staffed (assigned, powered, wired & NOT training) slots per stage (O(N))
     const activeByStage = { cutting: 0, stitching: 0, soling: 0, finishing: 0 };
     const workingEmps = [];
     let workingSlots = 0;
-    slots.forEach((slot) => {
-      if (!poweredSlotIds.has(slot.id)) return;
-      if (!slot.assignedEmployeeId || slot.broken || slot.needsRenew) return;
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      if (!poweredSlotIds.has(slot.id)) continue;
+      if (!slot.assignedEmployeeId || slot.broken || slot.needsRenew) continue;
       const emp = empById.get(slot.assignedEmployeeId);
-      if (!emp || emp.training) return;
+      if (!emp || emp.training) continue;
       activeByStage[slot.type] = (activeByStage[slot.type] || 0) + 1;
       workingSlots += 1;
       workingEmps.push({ emp, stage: slot.type });
-    });
+    }
 
     const unpoweredSlots = Math.max(0, totalMachines - Math.min(elecInfo.installed, wireInfo.installed));
     const infraAllCovered = elecInfo.covered && wireInfo.covered;
 
     // Shoe 4-stage line requires at least 1 actively staffed powered+wired machine in EACH stage
-    const allStagesStaffed = MACHINE_ORDER.every((id) => activeByStage[id] >= 1);
+    const allStagesStaffed = activeByStage.cutting >= 1 && activeByStage.stitching >= 1 && activeByStage.soling >= 1 && activeByStage.finishing >= 1;
 
     const checks = {
       space: Boolean(space),
@@ -520,19 +534,29 @@
       materials: (f.materials[mat.id] || 0) >= 1
     };
 
-    const avgSkillFor = (key, stageFilter) => {
-      const list = stageFilter ? workingEmps.filter((x) => x.stage === stageFilter).map((x) => x.emp) : workingEmps.map((x) => x.emp);
-      if (list.length === 0) return 1;
-      return list.reduce((sum, e) => sum + ((e.skills && e.skills[key]) || 1), 0) / list.length;
-    };
-
-    const cutLv = avgSkillFor('cutting', 'cutting');
-    const stitchLv = avgSkillFor('stitching', 'stitching');
-    const solingLv = avgSkillFor('soling', 'soling');
-    const designLv = avgSkillFor('design', null);
+    let cutLv = 1, stitchLv = 1, solingLv = 1, designLv = 1;
+    if (global.DTMath && global.DTMath.production) {
+      const avgs = global.DTMath.production.avgShoeSkills(workingEmps);
+      cutLv = avgs.cutLv;
+      stitchLv = avgs.stitchLv;
+      solingLv = avgs.solingLv;
+      designLv = avgs.designLv;
+    } else {
+      const avgSkillFor = (key, stageFilter) => {
+        const list = stageFilter ? workingEmps.filter((x) => x.stage === stageFilter).map((x) => x.emp) : workingEmps.map((x) => x.emp);
+        if (list.length === 0) return 1;
+        return list.reduce((sum, e) => sum + ((e.skills && e.skills[key]) || 1), 0) / list.length;
+      };
+      cutLv = avgSkillFor('cutting', 'cutting');
+      stitchLv = avgSkillFor('stitching', 'stitching');
+      solingLv = avgSkillFor('soling', 'soling');
+      designLv = avgSkillFor('design', null);
+    }
 
     // Production rate scales linearly with full 4-stage lines (so big factories NEVER lose money vs linear salaries!)
-    const minStaffed = allStagesStaffed ? Math.min(...MACHINE_ORDER.map((id) => activeByStage[id])) : 0;
+    const minStaffed = allStagesStaffed
+      ? Math.min(activeByStage.cutting, activeByStage.stitching, activeByStage.soling, activeByStage.finishing)
+      : 0;
     const extraStaffed = Math.max(0, workingSlots - minStaffed * 4);
     const effectiveMachines = Math.max(1, minStaffed + extraStaffed * 0.25);
     const skillSpeedMult = 1 + (stitchLv - 1) * 0.15;
@@ -548,15 +572,16 @@
     const rawSellPrice = Math.round(BASE_PAIR_SELL_PRICE * mat.sellMult * qualityMult * designMult);
     const unitSellPrice = Math.max(1, rawSellPrice);
 
-    const dailySalary = f.employees.reduce((sum, e) => sum + getEmployeeSalary(e), 0);
     const dailyElectricity = getDailyElectricityCost(f);
     const dailyOperatingCost = dailySalary + dailyElectricity;
 
-    const isRunning = Object.values(checks).every(Boolean);
+    const isRunning = checks.space && checks.electricity && checks.wiring && checks.machines && checks.employees && checks.materials;
     const stageInfo = getStageInfo((f.progressSec || 0) * prodTimeSec, prodTimeSec);
 
     return {
       space,
+      spaceCap,
+      empById,
       mat,
       checks,
       isRunning,
@@ -571,7 +596,7 @@
       infraAllCovered,
       totalMachines,
       workingSlots,
-      idleEmployees: f.employees.filter((e) => !e.training && !e.assignedMachineId).length,
+      idleEmployees,
       activeByStage,
       pairsPerSec,
       prodTimeSec,
@@ -610,11 +635,10 @@
 
     const clock = app.state.account ? C.getGameClock(app.state.account.createdAt) : { day: 1 };
 
-    // 2. Continuous Electricity Bill Accrual (same 25s game-hour cycle as Salary & Rent)
+    // 2. Continuous Electricity Bill Accrual (reuses r.dailyElectricity)
     const r = getRates(f);
     if (f.electricity && f.spaceTier > 0 && dtSec > 0 && r && r.isRunning) {
-      const monthlyElec = getDailyElectricityCost(f);
-      const elecPerRealSec = monthlyElec / (30 * 24 * 25);
+      const elecPerRealSec = r.dailyElectricity / (30 * 24 * 25);
       f.accruedElec = (Number(f.accruedElec) || 0) + elecPerRealSec * dtSec;
       const wholeElec = Math.floor(f.accruedElec);
       if (wholeElec >= 1) {
@@ -643,8 +667,8 @@
       changed = true;
     }
 
-    // 3. Hourly Space Rent Accrual (same 25s game-hour cycle, no lump-sum double-charge)
-    const rentCap = getTotalSpaceCapacity(f);
+    // 3. Hourly Space Rent Accrual (reuses r.spaceCap)
+    const rentCap = r.spaceCap;
     if (rentCap.rentTotal > 0 && dtSec > 0) {
       const rentPerRealSec = rentCap.rentTotal / (BILLING_PERIOD_DAYS * 24 * 25);
       f.accruedRent = (Number(f.accruedRent) || 0) + rentPerRealSec * dtSec;
@@ -678,11 +702,11 @@
       }
     }
 
-    // 4. 4-Stage Production Loop + Daily Machine Wear (ONLY while machine is actively running; O(N) using Map)
+    // 4. 4-Stage Production Loop + Daily Machine Wear (reuses r.empById — zero duplicate Map)
     if (app.state.account) {
-      const wearEmpById = new Map();
-      f.employees.forEach((e) => wearEmpById.set(e.id, e));
-      f.machineSlots.forEach((slot) => {
+      const wearEmpById = r.empById;
+      for (let i = 0; i < f.machineSlots.length; i++) {
+        const slot = f.machineSlots[i];
         const e = slot.assignedEmployeeId ? wearEmpById.get(slot.assignedEmployeeId) : null;
         const slotPowered = r && r.poweredSlotIds ? r.poweredSlotIds.has(slot.id) : false;
         const slotRunning = Boolean(r && r.isRunning && slotPowered && e && !e.training && !slot.broken && !slot.needsRenew);
@@ -705,7 +729,7 @@
             changed = true;
           }
         }
-      });
+      }
     }
     if (!r.isRunning || !(r.pairsPerSec > 0)) return changed;
 
@@ -931,6 +955,26 @@
     app.onStateChanged();
   }
 
+  function sellMaterial(app, matId, qty) {
+    const f = ensureShoe(app.state);
+    const mat = MATERIALS[matId];
+    if (!mat) return;
+    const stock = Math.max(0, Math.floor(Number(f.materials[matId]) || 0));
+    if (stock <= 0) return;
+    const sellQty = qty === 'all' ? stock : Math.min(stock, Math.max(1, Math.floor(Number(qty) || 0)));
+    if (sellQty <= 0) return;
+    const refund = Math.round(mat.buyCost * sellQty * 0.9);
+    f.materials[matId] = Math.max(0, stock - sellQty);
+    if (f.materials[matId] <= 0 && f.activeMaterial === matId) f.progressSec = 0;
+    app.state.cash = C.roundMoney(app.state.cash + refund);
+    app.state.lifetimeEarnings = C.roundMoney(app.state.lifetimeEarnings + refund);
+    S.addLedgerEntry(app.state, 'task', `Sold ${mat.name}`, `×${sellQty} raw material (90% resale)`, refund);
+    U.playSound('success');
+    U.showCashFloat(refund);
+    U.showToast('Sold Material', `-${sellQty} ${mat.name} · +${U.formatMoney(refund)}`, 'success');
+    app.onStateChanged();
+  }
+
   function sellStock(app) {
     const f = ensureShoe(app.state);
     if (f.shoeStock <= 0) return;
@@ -1113,6 +1157,41 @@
     app.onStateChanged();
   }
 
+  function recalcSpaceTier(f) {
+    let highest = 0;
+    let mode = 'rent';
+    SPACE_TIERS.forEach((t) => {
+      const e = f.spaces && f.spaces[t.tier];
+      if (!e) return;
+      const b = Math.max(0, Math.floor(Number(e.buy) || 0));
+      const rn = Math.max(0, Math.floor(Number(e.rent) || 0));
+      if (b + rn > 0) {
+        highest = t.tier;
+        mode = b > 0 ? 'buy' : 'rent';
+      }
+    });
+    f.spaceTier = highest;
+    f.spaceMode = highest > 0 ? mode : 'none';
+  }
+
+  function endRentSpaceCopy(app, tier) {
+    const f = ensureShoe(app.state);
+    const def = SPACE_TIERS[tier - 1];
+    if (!def || !f.spaces[tier] || (f.spaces[tier].rent || 0) <= 0) return;
+    const cap = getTotalSpaceCapacity(f);
+    const usedUnits = getUsedSpaceUnits(f);
+    if (cap.maxUnits - def.maxMachines < usedUnits || cap.maxEmployees - def.maxEmployees < f.employees.length) {
+      U.showToast('Space in use', 'Remove extra machines or staff first', 'error');
+      return;
+    }
+    f.spaces[tier].rent = Math.max(0, (f.spaces[tier].rent || 0) - 1);
+    recalcSpaceTier(f);
+    S.addLedgerEntry(app.state, 'task', `Ended Rent: ${def.name}`, `Stopped ${U.formatMoney(def.rentPerPeriod)}/6m`, 0);
+    U.playSound('click');
+    U.showToast('Rent Ended', `${def.name} closed · future rent stopped`, 'info');
+    app.onStateChanged();
+  }
+
   function payElectricityBill(app) {
     const f = ensureShoe(app.state);
     const owed = Math.round(f.owedElec || 0);
@@ -1269,7 +1348,10 @@
       const entry = (f.spaces && f.spaces[t.tier]) || { rent: 0, buy: 0 };
       const count = (entry.buy || 0) + (entry.rent || 0);
       const bought = entry.buy || 0;
-      const canSell = bought > 0 && (cap.maxUnits - t.maxMachines >= usedUnits) && (cap.maxEmployees - t.maxEmployees >= f.employees.length);
+      const rented = entry.rent || 0;
+      const hasCapacityRoom = (cap.maxUnits - t.maxMachines >= usedUnits) && (cap.maxEmployees - t.maxEmployees >= f.employees.length);
+      const canSell = bought > 0 && hasCapacityRoom;
+      const canEndRent = rented > 0 && hasCapacityRoom;
       let sellPrice = t.buyCost;
       if (bought > 0 && Array.isArray(f.spaceLots)) {
         const lot = f.spaceLots.find((l) => l.tier === t.tier);
@@ -1282,7 +1364,7 @@
         <div class="card" style="padding:12px;${count > 0 ? 'border-color:rgba(16,185,129,0.5);' : ''}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
             <strong style="font-size:13px;">T${t.tier} · ${t.name}</strong>
-            ${count > 0 ? `<span class="tag tag-green tabular">Owned ${bought} · Rented ${entry.rent || 0}</span>` : ''}
+            ${count > 0 ? `<span class="tag tag-green tabular">Owned ${bought} · Rented ${rented}</span>` : ''}
           </div>
           <div class="text-muted" style="font-size:12px;margin-bottom:8px;">Capacity: ${t.maxMachines} machine units · ${t.maxEmployees} staff</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -1292,6 +1374,7 @@
             <button type="button" class="btn btn-sm btn-primary" data-shoe-space="${t.tier}:buy" ${state.cash < t.buyCost ? 'disabled' : ''} style="flex:1;">
               Buy +1 · ${U.formatMoney(t.buyCost)}
             </button>
+            ${rented > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-end-rent-space="${t.tier}" ${canEndRent ? '' : 'disabled'} title="${canEndRent ? 'Close 1 rented space and stop future rent' : 'Remove extra machines or staff first'}">End Rent 1</button>` : ''}
             ${bought > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-sell-space="${t.tier}" ${canSell ? '' : 'disabled'}>Sell 1 · ${U.formatMoney(sellPrice)}</button>` : ''}
           </div>
         </div>
@@ -1476,7 +1559,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <div>
               <strong>${m.name}</strong>
-              <div style="font-size:12px;color:var(--text-secondary);">${m.qualityLabel} · ${U.formatMoney(m.buyCost)}/unit</div>
+              <div style="font-size:12px;color:var(--text-secondary);">${m.qualityLabel} · ${U.formatMoney(m.buyCost)}/unit · Resell 90% (${U.formatMoney(Math.round(m.buyCost * 0.9))}/u)</div>
             </div>
             <span class="tag ${active ? 'tag-green' : 'tag-muted'} tabular">${stock}</span>
           </div>
@@ -1488,6 +1571,14 @@
             <button type="button" class="btn btn-sm btn-secondary" data-shoe-set-custom="${id}">Set</button>
             ${!active ? `<button type="button" class="btn btn-sm btn-primary" data-shoe-mat-use="${id}">Use</button>` : `<span class="tag tag-green">Active</span>`}
           </div>
+          ${stock > 0 ? `
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--border-subtle);">
+              <span style="font-size:11px;color:var(--text-secondary);margin-right:2px;">Sell at 90%:</span>
+              ${stock >= 10 ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-mat-sell="${id}:10">Sell 10 · ${U.formatMoney(Math.round(m.buyCost * 10 * 0.9))}</button>` : ''}
+              ${stock >= 100 ? `<button type="button" class="btn btn-sm btn-danger" data-shoe-mat-sell="${id}:100">Sell 100 · ${U.formatMoney(Math.round(m.buyCost * 100 * 0.9))}</button>` : ''}
+              <button type="button" class="btn btn-sm btn-danger" data-shoe-mat-sell="${id}:all">Sell All (${stock}) · ${U.formatMoney(Math.round(m.buyCost * stock * 0.9))}</button>
+            </div>
+          ` : ''}
         </div>
       `;
     }).join('');
@@ -1909,6 +2000,12 @@
         buyMaterial(app, id, Number(qty));
       });
     });
+    container.querySelectorAll('[data-shoe-mat-sell]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [id, qty] = b.getAttribute('data-shoe-mat-sell').split(':');
+        sellMaterial(app, id, qty === 'all' ? 'all' : Number(qty));
+      });
+    });
     const shoeLoanBtn = container.querySelector('#shoe-machine-loan-btn');
     if (shoeLoanBtn) shoeLoanBtn.addEventListener('click', () => {
       if (typeof app.showLoanModal === 'function') app.showLoanModal('machines');
@@ -1918,6 +2015,9 @@
     });
     container.querySelectorAll('[data-shoe-sell-space]').forEach((b) => {
       b.addEventListener('click', () => sellSpaceCopy(app, Number(b.getAttribute('data-shoe-sell-space'))));
+    });
+    container.querySelectorAll('[data-shoe-end-rent-space]').forEach((b) => {
+      b.addEventListener('click', () => endRentSpaceCopy(app, Number(b.getAttribute('data-shoe-end-rent-space'))));
     });
     container.querySelectorAll('[data-shoe-set-custom]').forEach((b) => {
       b.addEventListener('click', () => {

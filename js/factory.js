@@ -457,10 +457,16 @@
   }
 
   function getSkillTrainCost(currentLv) {
+    if (global.DTMath && global.DTMath.production) {
+      return global.DTMath.production.skillTrainCost(40, 1.6, currentLv);
+    }
     return Math.round(40 * Math.pow(1.6, Math.max(0, (currentLv || 1) - 1)));
   }
 
   function getSkillTrainSec(currentLv) {
+    if (global.DTMath && global.DTMath.production) {
+      return global.DTMath.production.skillTrainSec(30, currentLv);
+    }
     // Doubles every skill level: 30s, 1m, 2m, 4m, 8m, ...
     return 30 * Math.pow(2, Math.max(0, (currentLv || 1) - 1));
   }
@@ -475,8 +481,8 @@
 
   function getRates(f) {
     const space = getSpaceDef(f);
+    const spaceCap = getTotalSpaceCapacity(f);
     const totalMachines = getTotalMachines(f);
-    const activeTailors = f.tailors.filter((t) => !t.training);
     const mat = MATERIALS[f.activeMaterial] || MATERIALS.cotton_weak;
     const matStock = f.materials[mat.id] || 0;
     const elecInfo = getInfraUpgradeInfo(f, 'electricity');
@@ -498,24 +504,38 @@
       if (i < poweredLimit) poweredSlotIds.add(s.id);
     }
 
-    // Production ONLY runs on powered, wired, non-broken, non-expired machine slots with an assigned tailor who is NOT training (O(N))
+    // Single pass over tailors: build lookup map, active/idle counts, and daily salary together
     const tailorById = new Map();
-    f.tailors.forEach((t) => tailorById.set(t.id, t));
+    let activeTailorCount = 0;
+    let idleTailorCount = 0;
+    let dailySalary = 0;
+    for (let i = 0; i < f.tailors.length; i++) {
+      const t = f.tailors[i];
+      tailorById.set(t.id, t);
+      dailySalary += getTailorSalary(t);
+      if (!t.training) {
+        activeTailorCount++;
+        if (!t.assignedMachineId) idleTailorCount++;
+      }
+    }
+
+    // Production ONLY runs on powered, wired, non-broken, non-expired machine slots with an assigned tailor who is NOT training (O(N))
     let workingSlots = 0;
     let unitsPerMinRaw = 0;
     let qualitySum = 0;
-    slots.forEach((slot) => {
-      if (!poweredSlotIds.has(slot.id)) return;
-      if (!slot.assignedTailorId || slot.broken || slot.needsRenew) return;
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      if (!poweredSlotIds.has(slot.id)) continue;
+      if (!slot.assignedTailorId || slot.broken || slot.needsRenew) continue;
       const tailor = tailorById.get(slot.assignedTailorId);
-      if (!tailor || tailor.training) return;
+      if (!tailor || tailor.training) continue;
       const mDef = MACHINES[slot.type];
-      if (!mDef) return;
+      if (!mDef) continue;
       workingSlots += 1;
       const tLv = getTailorLevelDef(tailor.level || tailor.speedLv || 1);
       unitsPerMinRaw += mDef.speedPerMin * tLv.speedMult;
       qualitySum += tLv.qualityMult - 1;
-    });
+    }
 
     const unpoweredSlots = Math.max(0, totalMachines - Math.min(elecInfo.installed, wireInfo.installed));
     const infraAllCovered = elecInfo.covered && wireInfo.covered;
@@ -528,7 +548,7 @@
       tailors: workingSlots > 0,
       materials: matStock > 0
     };
-    const isRunning = Object.values(checks).every(Boolean);
+    const isRunning = checks.space && checks.electricity && checks.wiring && checks.machines && checks.tailors && checks.materials;
 
     const avgQualityBonus = workingSlots > 0 ? qualitySum / workingSlots : 0;
     const speedFactor = 15 / Math.max(5, Number(mat.processTimeSec) || 15);
@@ -542,10 +562,13 @@
 
     return {
       space,
+      spaceCap,
+      tailorById,
+      dailySalary,
       totalMachines,
-      activeTailors: activeTailors.length,
+      activeTailors: activeTailorCount,
       workingSlots,
-      idleTailors: f.tailors.filter((t) => !t.training && !t.assignedMachineId).length,
+      idleTailors: idleTailorCount,
       dailyElectricity,
       powerActive: gridOn,
       elecInfo,
@@ -591,8 +614,7 @@
     // 2. Continuous Electricity Bill Accrual (same 25s game-hour cycle as Salary & Rent)
     const r = getRates(f);
     if (f.electricity && f.spaceTier > 0 && dtSec > 0 && r && r.isRunning) {
-      const monthlyElec = getDailyElectricityCost(f);
-      const elecPerRealSec = monthlyElec / (30 * 24 * 25);
+      const elecPerRealSec = r.dailyElectricity / (30 * 24 * 25);
       f.accruedElec = (Number(f.accruedElec) || 0) + elecPerRealSec * dtSec;
       const wholeElec = Math.floor(f.accruedElec);
       if (wholeElec >= 1) {
@@ -612,10 +634,9 @@
       }
     }
 
-    // 2b. Hourly Tailor Salary (per GAME DAY = 10 real min; accrued every 25s game hour) & Hourly Space Rent
+    // 2b. Hourly Tailor Salary (reuses r.dailySalary computed in single pass)
     if (f.tailors.length > 0 && dtSec > 0) {
-      const totalDailySalary = f.tailors.reduce((sum, t) => sum + getTailorSalary(t), 0);
-      const salaryPerRealSec = totalDailySalary / (24 * 25); // full daily salary every 10 real min (24 * 25s)
+      const salaryPerRealSec = r.dailySalary / (24 * 25); // full daily salary every 10 real min (24 * 25s)
       f.accruedWages = (Number(f.accruedWages) || 0) + salaryPerRealSec * dtSec;
       const wholePay = Math.floor(f.accruedWages);
       if (wholePay >= 1) {
@@ -629,8 +650,8 @@
       }
     }
 
-    // 3. Hourly Space Rent Accrual (same 25s game-hour cycle, no lump-sum double-charge)
-    const rentCap = getTotalSpaceCapacity(f);
+    // 3. Hourly Space Rent Accrual (reuses r.spaceCap)
+    const rentCap = r.spaceCap;
     if (rentCap.monthlyRent > 0 && dtSec > 0) {
       const rentPerRealSec = rentCap.monthlyRent / (30 * 24 * 25);
       f.accruedRent = (Number(f.accruedRent) || 0) + rentPerRealSec * dtSec;
@@ -646,12 +667,12 @@
       }
     }
 
-    // 3b. Daily machine wear & breakdown (ONLY while machine is actively running; O(N) using Map)
+    // 3b. Daily machine wear & breakdown (reuses r.tailorById — zero duplicate Map)
     if (state.account) {
       const clock = C.getGameClock(state.account.createdAt);
-      const wearTailorById = new Map();
-      f.tailors.forEach((t) => wearTailorById.set(t.id, t));
-      f.machineSlots.forEach((slot) => {
+      const wearTailorById = r.tailorById;
+      for (let i = 0; i < f.machineSlots.length; i++) {
+        const slot = f.machineSlots[i];
         const t = slot.assignedTailorId ? wearTailorById.get(slot.assignedTailorId) : null;
         const slotPowered = r && r.poweredSlotIds ? r.poweredSlotIds.has(slot.id) : false;
         const slotRunning = Boolean(r && r.isRunning && slotPowered && t && !t.training && !slot.broken && !slot.needsRenew);
@@ -675,7 +696,7 @@
             changed = true;
           }
         }
-      });
+      }
     }
 
     // 4. Production Loop (whole units added every second when >= 1, accumulated smoothly when < 1)
@@ -907,6 +928,26 @@
     app.onStateChanged();
   }
 
+  function sellMaterial(app, matId, qty) {
+    const f = ensureFactory(app.state);
+    const mat = MATERIALS[matId];
+    if (!mat) return;
+    const stock = Math.max(0, Math.floor(Number(f.materials[matId]) || 0));
+    if (stock <= 0) return;
+    const sellQty = qty === 'all' ? stock : Math.min(stock, Math.max(1, Math.floor(Number(qty) || 0)));
+    if (sellQty <= 0) return;
+    const refund = Math.round(mat.buyCost * sellQty * 0.9);
+    f.materials[matId] = Math.max(0, stock - sellQty);
+    if (f.materials[matId] <= 0 && f.activeMaterial === matId) f.progressSec = 0;
+    app.state.cash = Math.round(app.state.cash + refund);
+    app.state.lifetimeEarnings = Math.round(app.state.lifetimeEarnings + refund);
+    S.addLedgerEntry(app.state, 'task', `Sold Material: ${mat.name}`, `×${sellQty} (90% resale)`, refund);
+    U.playSound('success');
+    U.showCashFloat(refund);
+    U.showToast('Sold Material', `-${sellQty} ${mat.name} · +${U.formatMoney(refund)}`, 'success');
+    app.onStateChanged();
+  }
+
   function sellClothStock(app) {
     const f = ensureFactory(app.state);
     if ((f.clothStock || 0) <= 0) return;
@@ -1095,6 +1136,41 @@
     app.onStateChanged();
   }
 
+  function recalcSpaceTier(f) {
+    let highest = 0;
+    let mode = 'rent';
+    SPACE_TIERS.forEach((t) => {
+      const e = f.spaces && f.spaces[t.tier];
+      if (!e) return;
+      const b = Math.max(0, Math.floor(Number(e.buy) || 0));
+      const rn = Math.max(0, Math.floor(Number(e.rent) || 0));
+      if (b + rn > 0) {
+        highest = t.tier;
+        mode = b > 0 ? 'buy' : 'rent';
+      }
+    });
+    f.spaceTier = highest;
+    f.spaceMode = highest > 0 ? mode : 'none';
+  }
+
+  function endRentSpaceCopy(app, tier) {
+    const f = ensureFactory(app.state);
+    const def = SPACE_TIERS[tier - 1];
+    if (!def || !f.spaces[tier] || (f.spaces[tier].rent || 0) <= 0) return;
+    const cap = getTotalSpaceCapacity(f);
+    const usedUnits = getUsedSpaceUnits(f);
+    if (cap.maxUnits - def.maxMachines < usedUnits || cap.maxTailors - def.maxTailors < f.tailors.length) {
+      U.showToast('Space in use', 'Remove extra machines or tailors first', 'error');
+      return;
+    }
+    f.spaces[tier].rent = Math.max(0, (f.spaces[tier].rent || 0) - 1);
+    recalcSpaceTier(f);
+    S.addLedgerEntry(app.state, 'task', `Ended Rent: ${def.name}`, `Stopped ${U.formatMoney(def.rentPerPeriod)}/6m`, 0);
+    U.playSound('click');
+    U.showToast('Rent Ended', `${def.name} closed · future rent stopped`, 'info');
+    app.onStateChanged();
+  }
+
   function payElectricityBill(app) {
     const f = ensureFactory(app.state);
     const owed = Math.round(f.owedElec || 0);
@@ -1251,7 +1327,10 @@
       const entry = (f.spaces && f.spaces[t.tier]) || { rent: 0, buy: 0 };
       const count = (entry.buy || 0) + (entry.rent || 0);
       const bought = entry.buy || 0;
-      const canSell = bought > 0 && (cap.maxUnits - t.maxMachines >= usedUnits) && (cap.maxTailors - t.maxTailors >= f.tailors.length);
+      const rented = entry.rent || 0;
+      const hasCapacityRoom = (cap.maxUnits - t.maxMachines >= usedUnits) && (cap.maxTailors - t.maxTailors >= f.tailors.length);
+      const canSell = bought > 0 && hasCapacityRoom;
+      const canEndRent = rented > 0 && hasCapacityRoom;
       let sellPrice = t.buyCost;
       if (bought > 0 && Array.isArray(f.spaceLots)) {
         const lot = f.spaceLots.find((l) => l.tier === t.tier);
@@ -1264,7 +1343,7 @@
         <div class="card" style="padding:13px;border-color:${count > 0 ? 'rgba(52,211,153,0.45)' : 'var(--border-subtle)'};">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
             <strong>T${t.tier} · ${t.name}</strong>
-            ${count > 0 ? `<span class="tag tag-green tabular">Owned ${bought} · Rented ${entry.rent || 0}</span>` : ''}
+            ${count > 0 ? `<span class="tag tag-green tabular">Owned ${bought} · Rented ${rented}</span>` : ''}
           </div>
           <div class="text-muted" style="font-size:12px;margin-bottom:8px;">Capacity: ${t.maxMachines} machine units · ${t.maxTailors} tailors</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -1274,6 +1353,7 @@
             <button type="button" class="btn btn-sm btn-primary" data-space="${t.tier}:buy" ${state.cash < t.buyCost ? 'disabled' : ''}>
               Buy +1 · ${U.formatMoney(t.buyCost)}
             </button>
+            ${rented > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-end-rent-space="${t.tier}" ${canEndRent ? '' : 'disabled'} title="${canEndRent ? 'Close 1 rented space and stop future rent' : 'Remove extra machines or tailors first'}">End Rent 1</button>` : ''}
             ${bought > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-sell-space="${t.tier}" ${canSell ? '' : 'disabled'}>Sell 1 · ${U.formatMoney(sellPrice)}</button>` : ''}
           </div>
         </div>
@@ -1435,7 +1515,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <div>
               <strong>${m.typeName} · ${m.gradeName}</strong>
-              <div class="text-muted tabular" style="font-size:12px;">Buy ${U.formatMoney(m.buyCost)} → Sell ${U.formatMoney(m.sellValue)} · Profit ${U.formatMoney(profit)} · ${m.processTimeSec}s</div>
+              <div class="text-muted tabular" style="font-size:12px;">Buy ${U.formatMoney(m.buyCost)} → Sell ${U.formatMoney(m.sellValue)} · Profit ${U.formatMoney(profit)} · ${m.processTimeSec}s · Resell raw 90% (${U.formatMoney(Math.round(m.buyCost * 0.9))}/u)</div>
             </div>
             <span class="tag ${stock > 0 ? 'tag-green' : 'tag-red'} tabular">Qty: ${stock}</span>
           </div>
@@ -1453,6 +1533,14 @@
               ${isActive ? 'Active' : typeUnlocked ? 'Use' : `Need T${curType.unlockTier}`}
             </button>
           </div>
+          ${stock > 0 ? `
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--border-subtle);">
+              <span class="text-muted" style="font-size:11px;margin-right:2px;">Sell at 90%:</span>
+              ${stock >= 10 ? `<button type="button" class="btn btn-sm btn-danger" data-sell-mat="${id}:10">Sell 10 · ${U.formatMoney(Math.round(m.buyCost * 10 * 0.9))}</button>` : ''}
+              ${stock >= 100 ? `<button type="button" class="btn btn-sm btn-danger" data-sell-mat="${id}:100">Sell 100 · ${U.formatMoney(Math.round(m.buyCost * 100 * 0.9))}</button>` : ''}
+              <button type="button" class="btn btn-sm btn-danger" data-sell-mat="${id}:all">Sell All (${stock}) · ${U.formatMoney(Math.round(m.buyCost * stock * 0.9))}</button>
+            </div>
+          ` : ''}
         </div>
       `;
     }).join('');
@@ -1919,11 +2007,20 @@
         buyMaterial(app, mid, Number(q));
       });
     });
+    container.querySelectorAll('[data-sell-mat]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [mid, q] = b.getAttribute('data-sell-mat').split(':');
+        sellMaterial(app, mid, q === 'all' ? 'all' : Number(q));
+      });
+    });
     container.querySelectorAll('[data-sell-slot]').forEach((b) => {
       b.addEventListener('click', () => sellMachineSlot(app, b.getAttribute('data-sell-slot')));
     });
     container.querySelectorAll('[data-sell-space]').forEach((b) => {
       b.addEventListener('click', () => sellSpaceCopy(app, Number(b.getAttribute('data-sell-space'))));
+    });
+    container.querySelectorAll('[data-end-rent-space]').forEach((b) => {
+      b.addEventListener('click', () => endRentSpaceCopy(app, Number(b.getAttribute('data-end-rent-space'))));
     });
     container.querySelectorAll('[data-set-custom-qty]').forEach((b) => {
       b.addEventListener('click', () => {

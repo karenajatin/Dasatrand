@@ -68,6 +68,18 @@
         totalReturn: 0
       };
     }
+    if (global.DTMath && global.DTMath.finance) {
+      const calc = global.DTMath.finance.calcEmi(principal, termMonths, annualRate);
+      return {
+        principal: calc.principal,
+        termMonths: calc.termMonths,
+        termDays: calc.termMonths * DAYS_PER_MONTH,
+        annualRate: calc.annualRate,
+        monthlyEmi: calc.monthlyEmi,
+        totalInterest: calc.totalInterest,
+        totalReturn: calc.totalReturn
+      };
+    }
     const pow = Math.pow(1 + monthlyRate, termMonths);
     const monthlyEmi = Math.max(1, Math.round((principal * monthlyRate * pow) / (pow - 1)));
     const totalReturn = monthlyEmi * termMonths;
@@ -364,27 +376,31 @@
     }
 
     const r = MONTHLY_RATE;
-    const factor = Math.pow(1 + r, termMonths);
-    const rawEmi = (principal * r * factor) / (factor - 1);
-    const monthlyEmi = Math.round(rawEmi);
-
-    // Exact month-by-month reducing balance totals (final month settles exact remainder)
-    let balance = principal;
-    let totalPayable = 0;
-    for (let m = 1; m <= termMonths; m++) {
-      const interest = balance * r;
-      if (m === termMonths) {
-        totalPayable += balance + interest;
-        balance = 0;
-      } else {
-        const payment = Math.min(monthlyEmi, balance + interest);
-        const principalPaid = payment - interest;
-        totalPayable += payment;
-        balance = Math.max(0, balance - principalPaid);
+    let monthlyEmi, totalPayable, totalInterest;
+    if (global.DTMath && global.DTMath.finance) {
+      const tot = global.DTMath.finance.calcReducingTotals(principal, r, termMonths);
+      monthlyEmi = tot.monthlyEmi;
+      totalPayable = tot.totalPayable;
+      totalInterest = tot.totalInterest;
+    } else {
+      const factor = Math.pow(1 + r, termMonths);
+      monthlyEmi = Math.round((principal * r * factor) / (factor - 1));
+      let balance = principal;
+      let sumPay = 0;
+      for (let m = 1; m <= termMonths; m++) {
+        const interest = balance * r;
+        if (m === termMonths) {
+          sumPay += balance + interest;
+          balance = 0;
+        } else {
+          const payment = Math.min(monthlyEmi, balance + interest);
+          sumPay += payment;
+          balance = Math.max(0, balance - (payment - interest));
+        }
       }
+      totalPayable = Math.round(sumPay);
+      totalInterest = Math.max(0, totalPayable - principal);
     }
-    totalPayable = Math.round(totalPayable);
-    const totalInterest = Math.max(0, totalPayable - principal);
 
     return {
       principal,
@@ -406,9 +422,11 @@
     const remM = Math.max(0, (loan.termMonths || 36) - (loan.paidMonths || 0));
     const remBal = Math.max(0, Math.round(loan.remainingBalance || 0));
     if (remM === 0 || remBal === 0) return 0;
-    const r = MONTHLY_RATE;
     const emi = Math.max(0, Number(loan.monthlyEmi) || 0);
-    const pv = emi > 0 ? Math.round(emi * ((1 - Math.pow(1 + r, -remM)) / r)) : remBal;
+    if (global.DTMath && global.DTMath.finance) {
+      return global.DTMath.finance.calcRemainingPrincipal(emi, MONTHLY_RATE, remM, remBal);
+    }
+    const pv = emi > 0 ? Math.round(emi * ((1 - Math.pow(1 + MONTHLY_RATE, -remM)) / MONTHLY_RATE)) : remBal;
     return Math.min(remBal, Math.max(0, pv));
   }
 

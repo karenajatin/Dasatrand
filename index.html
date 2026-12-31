@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>DASATREND — Business Empire Simulation</title>
   <meta name="description" content="Start from $0, complete interactive tasks, upgrade earning departments, and build your digital business empire." />
   <meta property="og:title" content="DASATREND — Business Empire Simulation" />
   <meta property="og:description" content="Start from $0, complete interactive tasks, upgrade earning departments, and build your digital business empire." />
-  <link rel="stylesheet" href="css/theme.css?v=67" />
-  <link rel="stylesheet" href="css/layout.css?v=69" />
-  <link rel="stylesheet" href="css/components.css?v=98" />
+  <link rel="stylesheet" href="css/theme.css?v=68" />
+  <link rel="stylesheet" href="css/layout.css?v=70" />
+  <link rel="stylesheet" href="css/components.css?v=99" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -64,6 +64,10 @@
           <span class="nav-icon" data-icon="home"></span>
           <span class="nav-label">Real Estate</span>
         </button>
+        <button class="nav-item" data-view="farming" type="button">
+          <span class="nav-icon" data-icon="sprout"></span>
+          <span class="nav-label">Farming</span>
+        </button>
         <button class="nav-item" id="nav-finance-btn" type="button">
           <span class="nav-icon" data-icon="dollar"></span>
           <span class="nav-label">Finance</span>
@@ -105,6 +109,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button id="menu-toggle-btn" class="icon-btn menu-toggle" type="button" aria-label="Open menu"></button>
+          <button id="header-back-btn" class="icon-btn header-back-btn hidden" type="button" aria-label="Go back" title="Go back"></button>
           <div class="page-heading">
             <h1 id="page-title">Dashboard</h1>
             <p id="page-subtitle">Cash &amp; Level</p>
@@ -141,6 +146,7 @@
         <section class="view" id="view-upgrades" data-view="upgrades"></section>
         <section class="view" id="view-business" data-view="business"></section>
         <section class="view" id="view-realestate" data-view="realestate"></section>
+        <section class="view" id="view-farming" data-view="farming"></section>
         <section class="view" id="view-stocks" data-view="stocks"></section>
         <section class="view" id="view-stats" data-view="stats"></section>
         <section class="view" id="view-settings" data-view="settings"></section>
@@ -156,21 +162,24 @@
   <div id="modal-root"></div>
 
   <!-- Scripts (loaded in dependency order; works on both file:// and HTTP) -->
-  <script src="js/config.js?v=67"></script>
-  <script src="js/state.js?v=70"></script>
-  <script src="js/utils.js?v=76"></script>
-  <script src="js/tasks.js?v=67"></script>
+  <script src="js/math-engine.js?v=1"></script>
+  <script src="js/config.js?v=68"></script>
+  <script src="js/state.js?v=71"></script>
+  <script src="js/utils.js?v=79"></script>
+  <script src="js/tasks.js?v=68"></script>
   <script src="js/upgrades.js?v=67"></script>
-  <script src="js/factory.js?v=71"></script>
-  <script src="js/shoe.js?v=71"></script>
-  <script src="js/realestate-data.js?v=107"></script>
-  <script src="js/realestate.js?v=84"></script>
+  <script src="js/factory.js?v=75"></script>
+  <script src="js/shoe.js?v=75"></script>
+  <script src="js/realestate-data.js?v=119"></script>
+  <script src="js/realestate.js?v=85"></script>
   <script type="module" src="js/globe.js?v=12"></script>
-  <script src="js/loans.js?v=8"></script>
-  <script src="js/stocks.js?v=10"></script>
-  <script src="js/dashboard.js?v=70"></script>
+  <script src="js/loans.js?v=9"></script>
+  <script src="js/stocks.js?v=11"></script>
+  <script src="js/farming.js?v=4"></script>
+  <script src="js/dashboard.js?v=72"></script>
   <script src="js/stats.js?v=68"></script>
-  <script src="js/settings.js?v=67"></script>
-  <script src="js/app.js?v=80"></script>
+  <script src="js/settings.js?v=68"></script>
+  <script src="js/app.js?v=85"></script>
+  <script type="module" src="js/firebase-cloud.js?v=1"></script>
 </body>
 </html>

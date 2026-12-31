@@ -293,7 +293,7 @@
       const nextCandle = makeRandomCandle(c, prev, marketWave);
 
       candles.push(nextCandle);
-      if (candles.length > CANDLE_LIMIT) candles.shift();
+      const evicted = candles.length > CANDLE_LIMIT ? candles.shift() : null;
 
       st.prices[c.symbol] = nextCandle.c;
       const hist = st.history[c.symbol];
@@ -301,14 +301,26 @@
       if (hist.length > CANDLE_LIMIT) hist.shift();
 
       st.openPrices[c.symbol] = c.basePrice;
-      let hi = nextCandle.h;
-      let lo = nextCandle.l;
-      for (let i = 0; i < candles.length; i++) {
-        if (candles[i].h > hi) hi = candles[i].h;
-        if (candles[i].l < lo) lo = candles[i].l;
+      if (global.DTMath && global.DTMath.stocks) {
+        const hl = global.DTMath.stocks.rollingHighLow(
+          candles,
+          Number(st.highs[c.symbol]),
+          Number(st.lows[c.symbol]),
+          evicted,
+          nextCandle
+        );
+        st.highs[c.symbol] = hl.hi;
+        st.lows[c.symbol] = hl.lo;
+      } else {
+        let hi = nextCandle.h;
+        let lo = nextCandle.l;
+        for (let i = 0; i < candles.length; i++) {
+          if (candles[i].h > hi) hi = candles[i].h;
+          if (candles[i].l < lo) lo = candles[i].l;
+        }
+        st.highs[c.symbol] = hi;
+        st.lows[c.symbol] = lo;
       }
-      st.highs[c.symbol] = hi;
-      st.lows[c.symbol] = lo;
     });
   }
 
@@ -368,6 +380,16 @@
 
   function getPortfolioSummary(state) {
     const st = ensureStocks(state);
+    if (global.DTMath && global.DTMath.stocks) {
+      return global.DTMath.stocks.summarizeStocks(
+        COMPANIES,
+        st.prices,
+        st.holdings,
+        st.decimalBalance,
+        st.realizedPnl,
+        getBuyingPower(state)
+      );
+    }
     let totalValue = 0;
     let totalInvested = 0;
     let ownedCount = 0;

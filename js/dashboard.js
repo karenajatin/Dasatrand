@@ -287,6 +287,10 @@
             <span class="hub-icon">${U.icon('dollar')}</span>
             <span class="hub-label">Finance</span>
           </button>
+          <button type="button" class="empire-hub-btn hub-farming" data-hub="Farming">
+            <span class="hub-icon">${U.icon('sprout')}</span>
+            <span class="hub-label">Farming</span>
+          </button>
         </div>
 
         <!-- Growth & Breakdown -->
@@ -325,6 +329,8 @@
           app.navigate('business');
         } else if (name === 'Real Estate') {
           app.navigate('realestate');
+        } else if (name === 'Farming') {
+          app.navigate('farming');
         } else if (name === 'Finance') {
           app.showFinanceModal();
         } else {

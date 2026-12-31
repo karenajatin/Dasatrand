@@ -350,6 +350,228 @@
   background: linear-gradient(135deg, #059669 0%, #065f46 100%);
   border-color: rgba(52, 211, 153, 0.48);
 }
+.hub-farming {
+  grid-column: 1 / -1;
+  background: linear-gradient(135deg, #65a30d 0%, #365314 100%);
+  border-color: rgba(163, 230, 53, 0.48);
+}
+.hub-farming .hub-meta {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(236, 252, 203, 0.92);
+  background: rgba(0, 0, 0, 0.22);
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+/* Farming View */
+.farm-kpi-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.farm-controls-card {
+  padding: 16px;
+}
+.farm-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.farm-seed-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.farm-seed-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease), background 140ms var(--ease);
+}
+.farm-seed-chip:hover {
+  border-color: rgba(163, 230, 53, 0.45);
+  background: var(--bg-surface-3);
+}
+.farm-seed-chip.active {
+  border-color: rgba(163, 230, 53, 0.8);
+  background: rgba(101, 163, 13, 0.18);
+}
+.farm-seed-chip.muted {
+  opacity: 0.65;
+}
+.farm-seed-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.farm-seed-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.farm-seed-meta strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+.farm-seed-meta span {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.farm-plots-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.farm-plot-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 162px;
+  color: var(--text-primary);
+  text-align: center;
+  border-color: var(--border-subtle);
+  transition: transform 120ms var(--ease), border-color 140ms var(--ease), background 140ms var(--ease);
+}
+.farm-plot-card.empty,
+.farm-plot-card.ready {
+  cursor: pointer;
+}
+.farm-plot-card.empty:hover {
+  border-color: rgba(163, 230, 53, 0.55);
+  transform: translateY(-2px);
+}
+.farm-plot-card.growing {
+  border-color: rgba(250, 204, 21, 0.35);
+}
+.farm-plot-card.ready {
+  border-color: rgba(163, 230, 53, 0.85);
+  background: linear-gradient(180deg, rgba(101, 163, 13, 0.22), var(--bg-surface-1));
+}
+.farm-plot-card.ready:hover {
+  transform: translateY(-2px);
+  border-color: #bef264;
+}
+.farm-plot-card.locked {
+  opacity: 0.78;
+}
+.farm-plot-card.locked.is-next {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+.farm-plot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.farm-plot-num {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.farm-timer {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fde047;
+}
+.farm-crop-visual {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 54px;
+}
+.farm-crop-svg {
+  width: 56px;
+  height: 56px;
+}
+.farm-locked-icon svg {
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+}
+.farm-plot-name {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+.farm-plot-action {
+  font-size: 12px;
+}
+.farm-plot-action.ready-text {
+  color: #bef264;
+}
+.farm-ready-payout {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #04130d;
+  background: #a3e635;
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+.farm-progress-bar {
+  height: 7px;
+}
+.farm-upgrades-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.farm-upgrade-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+.farm-upgrade-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+@media (max-width: 1024px) {
+  .farm-plots-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .farm-seed-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .farm-plots-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .farm-seed-grid {
+    grid-template-columns: 1fr;
+  }
+  .farm-upgrade-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
 
 /* Profile Avatar, Header Button, Sidebar Card & Modal */
 .profile-avatar {

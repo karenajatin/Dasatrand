@@ -753,6 +753,7 @@
         feedback = null;
         U.playSound('click');
         render(app);
+        if (app && typeof app.updateBackButton === 'function') app.updateBackButton();
       });
     }
 
@@ -777,6 +778,7 @@
         feedback = null;
         U.playSound('click');
         render(app);
+        if (app && typeof app.updateBackButton === 'function') app.updateBackButton();
         if (isMobileClick) window.scrollTo(0, 0);
       });
     });
@@ -1137,12 +1139,17 @@
     clearTimers();
   }
 
+  function isMobileTaskOpen() {
+    return Boolean(mobileTaskOpen && window.matchMedia && window.matchMedia('(max-width: 920px)').matches);
+  }
+
   global.DTTasks = {
     render,
     handleKeyDown,
     resetAllRounds,
     clearTimers,
     closeMobileTask,
-    setMobileTaskOpen
+    setMobileTaskOpen,
+    isMobileTaskOpen
   };
 })(window);

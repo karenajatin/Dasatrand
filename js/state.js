@@ -43,6 +43,7 @@
       loans: [],
       lending: { notes: [], totalInterestEarned: 0 },
       stocks: null,
+      farming: null,
       history: [{ t: now, cash: 0, lifetime: 0, taskIncome: 0 }],
       ledger: [],
 
@@ -149,7 +150,7 @@
 
     if (Array.isArray(raw.ledger)) {
       s.ledger = raw.ledger
-        .filter((e) => e && typeof e === 'object' && (e.type === 'task' || e.type === 'upgrade'))
+        .filter((e) => e && typeof e === 'object' && (e.type === 'task' || e.type === 'upgrade' || e.type === 'farm'))
         .slice(0, MAX_LEDGER_ITEMS)
         .map((e) => ({
           id: String(e.id || Math.random().toString(36).slice(2, 10)),
@@ -187,6 +188,10 @@
 
     if (raw.stocks && typeof raw.stocks === 'object') {
       s.stocks = raw.stocks;
+    }
+
+    if (raw.farming && typeof raw.farming === 'object') {
+      s.farming = raw.farming;
     }
 
     if (Number.isFinite(Number(raw.lastActiveAt)) && Number(raw.lastActiveAt) > 0) {

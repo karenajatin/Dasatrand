@@ -91,6 +91,16 @@ app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
 });
 
+app.get('/firebase-applet-config.json', (_req, res) => {
+  const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
+  if (!fs.existsSync(cfgPath)) {
+    return res.status(404).json({ error: 'Firebase config not found' });
+  }
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  return res.sendFile(cfgPath);
+});
+
 function sendIndexHtml(req, res) {
   const indexPath = path.join(__dirname, 'index.html');
   if (req.method === 'GET' && sendGzipIfSupported(req, res, indexPath, 'no-cache')) {

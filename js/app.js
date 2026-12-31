@@ -16,11 +16,12 @@
     business: { title: 'Business', subtitle: 'Cloth & Shoe' },
     stocks: { title: 'Stock Market', subtitle: '21 live companies · $2 to $10M' },
     realestate: { title: 'Real Estate', subtitle: '1,000 properties · 300 India · 700 Global' },
+    farming: { title: 'Farming', subtitle: 'Ready for setup' },
     stats: { title: 'Statistics', subtitle: 'Stats & ledger' },
     settings: { title: 'Settings', subtitle: 'Save & options' }
   };
 
-  const VIEW_ORDER = ['dashboard', 'tasks', 'business', 'stocks', 'realestate', 'stats', 'settings'];
+  const VIEW_ORDER = ['dashboard', 'tasks', 'business', 'stocks', 'realestate', 'farming', 'stats', 'settings'];
   const ROUTE_STORAGE_KEY = 'dt_last_route';
 
   function saveLastRoute(view, business) {
@@ -52,6 +53,7 @@
     state: null,
     activeView: 'dashboard',
     activeBusiness: null,
+    viewHistory: [],
     saveInterval: null,
     lastKnownLevel: 0,
 
@@ -68,6 +70,7 @@
       this.bindNavigation();
       this.bindGlobalKeys();
       this.bindHistoryBack();
+      this.bindZoomLock();
       this.runOfflineCatchUp();
       this.checkMilestones(true);
 
@@ -78,6 +81,28 @@
       if (!this.state.account) {
         this.showOnboarding();
       }
+    },
+
+    bindZoomLock() {
+      const isGlobeCanvas = (target) => Boolean(target && target.closest && target.closest('canvas'));
+      document.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length > 1 && !isGlobeCanvas(e.target)) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+      document.addEventListener('touchmove', (e) => {
+        if (e.touches && e.touches.length > 1 && !isGlobeCanvas(e.target)) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+      ['gesturestart', 'gesturechange', 'gestureend'].forEach((evt) => {
+        document.addEventListener(evt, (e) => {
+          if (!isGlobeCanvas(e.target)) e.preventDefault();
+        }, { passive: false });
+      });
+      document.addEventListener('wheel', (e) => {
+        if (e.ctrlKey && !isGlobeCanvas(e.target)) e.preventDefault();
+      }, { passive: false });
     },
 
     showOnboarding() {
@@ -189,6 +214,8 @@
       });
       const menuBtn = document.getElementById('menu-toggle-btn');
       if (menuBtn) menuBtn.innerHTML = U.icon('menu');
+      const backBtn = document.getElementById('header-back-btn');
+      if (backBtn) backBtn.innerHTML = `${U.icon('arrowLeft')}<span class="back-btn-label">Back</span>`;
       const closeBtn = document.getElementById('sidebar-close-btn');
       if (closeBtn) closeBtn.innerHTML = U.icon('x');
     },
@@ -205,6 +232,10 @@
         sidebar.classList.add('open');
         backdrop.classList.add('open');
       });
+      const headerBack = document.getElementById('header-back-btn');
+      if (headerBack) {
+        headerBack.addEventListener('click', () => this.goBack());
+      }
       const headerUndo = document.getElementById('header-undo-btn');
       if (headerUndo) {
         headerUndo.addEventListener('click', () => global.DTUpgrades.undoLastUpgrade(this));
@@ -324,6 +355,7 @@
       if (global.DTFactory && global.DTFactory.tick(this, elapsedSec)) changed = true;
       if (global.DTShoe && global.DTShoe.tick(this, elapsedSec)) changed = true;
       if (global.DTRealEstate && global.DTRealEstate.tick(this, elapsedSec)) changed = true;
+      if (global.DTFarming && typeof global.DTFarming.tick === 'function' && global.DTFarming.tick(this, elapsedSec)) changed = true;
       if (global.DTLoans && typeof global.DTLoans.tickLending === 'function' && global.DTLoans.tickLending(this, elapsedSec)) changed = true;
       if (global.DTStocks && typeof global.DTStocks.tick === 'function') global.DTStocks.tick(this, now);
       if (this.checkLoans()) changed = true;
@@ -367,10 +399,84 @@
       });
     },
 
+    updateBackButton() {
+      const btn = document.getElementById('header-back-btn');
+      if (!btn) return;
+      const inTaskDetail = this.activeView === 'tasks' && global.DTTasks && typeof global.DTTasks.isMobileTaskOpen === 'function' && global.DTTasks.isMobileTaskOpen();
+      const inSubBusiness = this.activeView === 'business' && Boolean(this.activeBusiness);
+      const show = this.activeView !== 'dashboard' || inTaskDetail || inSubBusiness;
+      btn.classList.toggle('hidden', !show);
+      if (!show) return;
+      const labelEl = btn.querySelector('.back-btn-label');
+      if (inTaskDetail) {
+        btn.setAttribute('aria-label', 'Back to Task Center');
+        btn.title = 'Back to Task Center';
+        if (labelEl) labelEl.textContent = 'Tasks';
+      } else if (inSubBusiness) {
+        btn.setAttribute('aria-label', 'Back to Businesses');
+        btn.title = 'Back to Businesses';
+        if (labelEl) labelEl.textContent = 'Businesses';
+      } else {
+        const prev = this.viewHistory.length > 0 ? this.viewHistory[this.viewHistory.length - 1] : 'dashboard';
+        const prevTitle = (VIEW_META[prev] && VIEW_META[prev].title) || 'Dashboard';
+        btn.setAttribute('aria-label', `Back to ${prevTitle}`);
+        btn.title = `Back to ${prevTitle}`;
+        if (labelEl) labelEl.textContent = 'Back';
+      }
+    },
+
+    goBack() {
+      const modalRoot = document.getElementById('modal-root');
+      if (modalRoot && modalRoot.children.length > 0) {
+        modalRoot.innerHTML = '';
+        U.playSound('click');
+        return;
+      }
+      if (this.activeView === 'tasks' && global.DTTasks && typeof global.DTTasks.isMobileTaskOpen === 'function' && global.DTTasks.isMobileTaskOpen()) {
+        const taskBack = document.getElementById('task-back-btn');
+        if (taskBack) {
+          taskBack.click();
+        } else {
+          global.DTTasks.closeMobileTask();
+          global.DTTasks.render(this);
+        }
+        this.updateBackButton();
+        return;
+      }
+      if (this.activeView === 'business' && this.activeBusiness) {
+        this.activeBusiness = null;
+        saveLastRoute(this.activeView, this.activeBusiness);
+        U.playSound('click');
+        this.renderBusinessView();
+        this.updateBackButton();
+        return;
+      }
+      while (this.viewHistory.length > 0) {
+        const prev = this.viewHistory.pop();
+        if (prev && VIEW_META[prev] && prev !== this.activeView) {
+          U.playSound('click');
+          this.navigate(prev, { skipHistory: true, isBack: true });
+          return;
+        }
+      }
+      if (this.activeView !== 'dashboard') {
+        U.playSound('click');
+        this.navigate('dashboard', { isBack: true });
+      }
+    },
+
     navigate(viewId, opts) {
       if (!VIEW_META[viewId]) return;
       const skipHistory = opts && opts.skipHistory;
       const preserveBusiness = opts && opts.preserveBusiness;
+      const isBack = opts && opts.isBack;
+      const prevView = this.activeView;
+      if (prevView && prevView !== viewId && !skipHistory && !isBack) {
+        if (this.viewHistory[this.viewHistory.length - 1] !== prevView) {
+          this.viewHistory.push(prevView);
+          if (this.viewHistory.length > 25) this.viewHistory.shift();
+        }
+      }
       if (viewId !== this.activeView) global.DTTasks.clearTimers();
       if (viewId === 'tasks' && !skipHistory) global.DTTasks.closeMobileTask();
       if (viewId === 'business' && !skipHistory && !preserveBusiness) this.activeBusiness = null;
@@ -402,6 +508,7 @@
       const remPillNav = document.getElementById('header-rem-pill');
       if (remPillNav) remPillNav.classList.toggle('hidden', viewId !== 'realestate');
       this.renderActiveView();
+      this.updateBackButton();
       window.scrollTo(0, 0);
     },
 
@@ -412,6 +519,7 @@
       else if (this.activeView === 'business') this.renderBusinessView();
       else if (this.activeView === 'stocks' && global.DTStocks) global.DTStocks.render(this);
       else if (this.activeView === 'realestate' && global.DTRealEstate) global.DTRealEstate.render(this);
+      else if (this.activeView === 'farming' && global.DTFarming) global.DTFarming.render(this);
       else if (this.activeView === 'stats') global.DTStats.render(this);
       else if (this.activeView === 'settings') global.DTSettings.render(this);
     },
@@ -493,9 +601,11 @@
             this.activeBusiness = btn.getAttribute('data-biz-open');
             saveLastRoute(this.activeView, this.activeBusiness);
             this.renderBusinessView();
+            this.updateBackButton();
             window.scrollTo(0, 0);
           });
         });
+        this.updateBackButton();
         return;
       }
 
@@ -521,6 +631,7 @@
         this.activeBusiness = null;
         saveLastRoute(this.activeView, this.activeBusiness);
         this.renderBusinessView();
+        this.updateBackButton();
       });
       container.querySelectorAll('[data-biz-switch]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -728,7 +839,10 @@
 
       this.factoryInterval = setInterval(() => {
         if (document.hidden) return;
-        let changed = false;
+        let bizChanged = false;
+        let reChanged = false;
+        let farmChanged = false;
+        let loanChanged = false;
         let shoeLive = false;
         const now = Date.now();
         const last = this.state ? (Number(this.state.lastActiveAt) || 0) : 0;
@@ -737,44 +851,51 @@
         if (this.state) this.state.lastActiveAt = now;
 
         if (global.DTFactory) {
-          if (global.DTFactory.tick(this, stepSec)) changed = true;
+          if (global.DTFactory.tick(this, stepSec)) bizChanged = true;
         }
         if (global.DTShoe) {
-          if (global.DTShoe.tick(this, stepSec)) changed = true;
+          if (global.DTShoe.tick(this, stepSec)) bizChanged = true;
           shoeLive = this.activeBusiness === 'shoe' && global.DTShoe.hasActiveWork(this.state);
         }
         if (global.DTRealEstate) {
-          if (global.DTRealEstate.tick(this, stepSec)) changed = true;
+          if (global.DTRealEstate.tick(this, stepSec)) reChanged = true;
+        }
+        if (global.DTFarming && typeof global.DTFarming.tick === 'function') {
+          if (global.DTFarming.tick(this, stepSec)) farmChanged = true;
         }
         if (global.DTLoans && typeof global.DTLoans.tickLending === 'function') {
-          if (global.DTLoans.tickLending(this, stepSec)) changed = true;
+          if (global.DTLoans.tickLending(this, stepSec)) loanChanged = true;
         }
         let stocksTicked = false;
         if (global.DTStocks && typeof global.DTStocks.tick === 'function') {
           stocksTicked = global.DTStocks.tick(this, now);
         }
-        if (this.checkLoans()) changed = true;
+        if (this.checkLoans()) loanChanged = true;
+
+        const changed = bizChanged || reChanged || farmChanged || loanChanged;
         const hasTraining = this.state.factory && Array.isArray(this.state.factory.tailors) && this.state.factory.tailors.some((t) => t.training);
         const modalRoot = document.getElementById('modal-root');
         const hasModalOpen = Boolean(modalRoot && modalRoot.children.length > 0);
+
         if (changed) {
           this.checkMilestones(false);
           this.updateHud();
-          const activeEl = document.activeElement;
-          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && (activeEl.closest('#view-business') || activeEl.closest('#view-realestate') || activeEl.closest('#view-stocks'));
-          if (((this.activeView === 'business' || this.activeView === 'realestate') && !interactingWithInput) || this.activeView === 'dashboard') {
-            this.renderActiveView();
-          } else if (this.activeView === 'stocks' && !interactingWithInput && !hasModalOpen) {
-            this.renderActiveView();
-          }
-        } else if (stocksTicked && this.activeView === 'stocks' && !hasModalOpen) {
-          const activeEl = document.activeElement;
-          const interactingWithInput = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && activeEl.closest('#view-stocks');
-          if (!interactingWithInput) this.renderActiveView();
-        } else if ((hasTraining || shoeLive) && this.activeView === 'business') {
-          const activeEl = document.activeElement;
-          const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && activeEl.closest('#view-business');
-          if (!interactingWithInput) this.renderActiveView();
+        }
+
+        const activeEl = document.activeElement;
+        const interactingWithInput = activeEl && (activeEl.tagName === 'SELECT' || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest && (activeEl.closest('#view-business') || activeEl.closest('#view-realestate') || activeEl.closest('#view-stocks'));
+
+        if (this.activeView === 'dashboard' && changed) {
+          this.renderActiveView();
+        } else if (this.activeView === 'business' && !interactingWithInput && (bizChanged || loanChanged || hasTraining || shoeLive)) {
+          this.renderActiveView();
+        } else if (this.activeView === 'realestate' && !interactingWithInput && (reChanged || loanChanged)) {
+          this.renderActiveView();
+        } else if (this.activeView === 'farming') {
+          if (farmChanged) this.renderActiveView();
+          else if (global.DTFarming && typeof global.DTFarming.updateProgress === 'function') global.DTFarming.updateProgress(this);
+        } else if (this.activeView === 'stocks' && !interactingWithInput && !hasModalOpen && (stocksTicked || changed)) {
+          this.renderActiveView();
         }
       }, 1000);
 

@@ -177,6 +177,9 @@
       return getBasePrice(prop, ownedEntry) + Number(ownedEntry.upgradeSpent);
     }
     const lv = Math.max(1, Number(ownedEntry.level) || 1);
+    if (global.DTMath && global.DTMath.realestate) {
+      return global.DTMath.realestate.investedTotal(getBasePrice(prop, ownedEntry), lv);
+    }
     let total = getBasePrice(prop, ownedEntry);
     for (let i = 1; i < lv; i++) {
       total += Math.round(getBasePrice(prop, ownedEntry) * (0.35 * i));
@@ -200,7 +203,10 @@
     const boughtDay = Math.max(1, Math.floor(Number(ownedEntry.boughtDay) || currentDay));
     const daysHeld = Math.max(0, currentDay - boughtDay);
     const monthsHeld = Math.floor(daysHeld / GAME_DAYS_PER_MONTH);
-    const currentValue = Math.round(baseInvested * Math.pow(1 + MONTHLY_APPRECIATION_RATE, monthsHeld));
+    const factor = (global.DTMath && global.DTMath.realestate)
+      ? global.DTMath.realestate.appreciationFactor(monthsHeld, MONTHLY_APPRECIATION_RATE)
+      : Math.pow(1 + MONTHLY_APPRECIATION_RATE, monthsHeld);
+    const currentValue = Math.round(baseInvested * factor);
     const gain = Math.max(0, currentValue - baseInvested);
     const gainPct = baseInvested > 0 ? Math.round(((currentValue - baseInvested) / baseInvested) * 1000) / 10 : 0;
     const daysIntoMonth = daysHeld % GAME_DAYS_PER_MONTH;
@@ -452,11 +458,13 @@
         structuralChanged = true;
       }
 
-      // Update top header & hero REM counters live every second without flickering/resetting scroll
-      if (typeof app.updateHud === 'function') app.updateHud();
+      // Update header & hero REM counters directly without full HUD/layout recalculation
       if (typeof document !== 'undefined') {
+        const remText = U.formatRem(Math.round(Number(app.state.rem) || 0));
+        const remEl = document.getElementById('header-rem');
+        if (remEl) remEl.textContent = remText;
         const heroRemEl = document.getElementById('re-hero-rem-value');
-        if (heroRemEl) heroRemEl.textContent = U.formatRem(Math.round(Number(app.state.rem) || 0));
+        if (heroRemEl) heroRemEl.textContent = remText;
       }
     }
 
@@ -922,6 +930,9 @@
   }
 
   function matchesSearch(p, q) {
+    if (global.DTMath && global.DTMath.realestate) {
+      return global.DTMath.realestate.getSearchText(p, D.formatSlotNumber).includes(q);
+    }
     const slotStr = D.formatSlotNumber(p.slot).toLowerCase();
     return (
       slotStr.includes(q) ||
@@ -939,46 +950,55 @@
     const re = ensureRealEstate(state);
     const q = ui.search.trim().toLowerCase();
 
-    let list = D.ALL_SLOTS.filter((p) => {
-      if (re.owned[p.id]) return false;
-      if (ui.tab === 'rare') return p.tier === 'rare';
-      if (ui.tab === 'vip') return p.tier === 'vip';
-      if (ui.tab === 'india') return p.country === 'India';
-      if (ui.tab.startsWith('state:')) {
-        const target = ui.tab.slice(6);
-        if (p.country !== 'India') return false;
-        if (target === '__other__') return !TOP_INDIA_STATE_SET.has(p.state);
-        return p.state === target;
+    const build = () => {
+      let list = D.ALL_SLOTS.filter((p) => {
+        if (re.owned[p.id]) return false;
+        if (ui.tab === 'rare') return p.tier === 'rare';
+        if (ui.tab === 'vip') return p.tier === 'vip';
+        if (ui.tab === 'india') return p.country === 'India';
+        if (ui.tab.startsWith('state:')) {
+          const target = ui.tab.slice(6);
+          if (p.country !== 'India') return false;
+          if (target === '__other__') return !TOP_INDIA_STATE_SET.has(p.state);
+          return p.state === target;
+        }
+        if (ui.tab.startsWith('country:')) {
+          const target = ui.tab.slice(8);
+          if (p.country === 'India') return false;
+          if (target === '__other__') return !TOP_GLOBAL_COUNTRY_SET.has(p.country);
+          return p.country === target;
+        }
+        return true;
+      });
+
+      if (ui.category !== 'all') {
+        list = list.filter((p) => p.category === ui.category);
       }
-      if (ui.tab.startsWith('country:')) {
-        const target = ui.tab.slice(8);
-        if (p.country === 'India') return false;
-        if (target === '__other__') return !TOP_GLOBAL_COUNTRY_SET.has(p.country);
-        return p.country === target;
+
+      if (q) {
+        list = list.filter((p) => matchesSearch(p, q));
       }
-      return true;
-    });
 
-    if (ui.category !== 'all') {
-      list = list.filter((p) => p.category === ui.category);
+      list = list.slice();
+      if (ui.sort === 'price_asc') {
+        list.sort((a, b) => a.price - b.price || a.slot - b.slot);
+      } else if (ui.sort === 'price_desc') {
+        list.sort((a, b) => b.price - a.price || a.slot - b.slot);
+      } else if (ui.sort === 'sqft_desc') {
+        list.sort((a, b) => (b.sqft || 0) - (a.sqft || 0) || a.slot - b.slot);
+      } else {
+        list.sort((a, b) => a.slot - b.slot);
+      }
+      return list;
+    };
+
+    if (global.DTMath && global.DTMath.realestate) {
+      const ownedIds = Object.keys(re.owned);
+      const ownedSig = ownedIds.length === 0 ? '0' : ownedIds.length + ':' + ownedIds.join(',');
+      const cacheKey = ui.tab + '|' + ui.category + '|' + ui.sort + '|' + q;
+      return global.DTMath.realestate.getCachedMarketList(cacheKey, ownedSig, build);
     }
-
-    if (q) {
-      list = list.filter((p) => matchesSearch(p, q));
-    }
-
-    list = list.slice();
-    if (ui.sort === 'price_asc') {
-      list.sort((a, b) => a.price - b.price || a.slot - b.slot);
-    } else if (ui.sort === 'price_desc') {
-      list.sort((a, b) => b.price - a.price || a.slot - b.slot);
-    } else if (ui.sort === 'sqft_desc') {
-      list.sort((a, b) => (b.sqft || 0) - (a.sqft || 0) || a.slot - b.slot);
-    } else {
-      list.sort((a, b) => a.slot - b.slot);
-    }
-
-    return list;
+    return build();
   }
 
   function getFilteredOwnedItems(state, currentDay) {
