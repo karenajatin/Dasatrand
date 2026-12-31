@@ -263,7 +263,7 @@ function initFirebase() {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     try {
-      const res = await fetch('/firebase-applet-config.json', { cache: 'no-cache' });
+      const res = await fetch('./firebase-applet-config.json', { cache: 'no-cache' });
       if (!res.ok) throw new Error('Firebase config unavailable');
       const cfg = await res.json();
       firebaseApp = initializeApp(cfg);
